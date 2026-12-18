@@ -1,0 +1,14 @@
+# secrets
+.env
+# generated data (project.db is committed on purpose: the deployed app reads it)
+data/raw/
+data/processed/
+data/cache/
+figures/
+# python / tooling
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.ipynb_checkpoints/
+*.zip
