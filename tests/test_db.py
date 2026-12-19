@@ -1,0 +1,70 @@
+"""Tests for the SQLite schema, loader and the eight named queries."""
+
+import sqlite3
+
+import pandas as pd
+import pytest
+
+from src.config import SQL_DIR
+from src.db import connect, create_schema, run_query
+
+QUERY_PARAMS = {
+    "top_bottom_counties": {"year": 2024, "n": 2},
+    "wage_quintiles_gfr": {"year": 2024},
+}
+
+
+def test_schema_creates_nine_tables():
+    conn = connect(":memory:")
+    create_schema(conn)
+    n = conn.execute("SELECT COUNT(*) FROM sqlite_master WHERE type='table'").fetchone()[0]
+    assert n == 9
+
+
+def test_fk_enforced(fixture_db):
+    conn = connect(fixture_db)
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute("INSERT INTO county_metrics (county_id, year) VALUES ('nope', 2024)")
+
+
+def test_top_bottom_has_voivodeship_name(fixture_db):
+    df = run_query(connect(fixture_db), "top_bottom_counties", {"year": 2024, "n": 2})
+    assert {"county_name", "voivodeship", "gfr", "group_label"} <= set(df.columns)
+    top = df[df["group_label"] == "top"].sort_values("gfr", ascending=False)
+    assert top.iloc[0]["county_name"] == "City with powiat status Wrocław"   # gfr 50
+    assert top.iloc[0]["voivodeship"] == "Dolnośląskie"
+    assert len(df) == 4
+
+
+def test_voiv_gfr_is_weighted(fixture_db):
+    df = run_query(connect(fixture_db), "voiv_gfr_by_year")
+    row = df[(df["voivodeship"] == "Małopolskie") & (df["year"] == 2024)].iloc[0]
+    assert row["gfr"] == pytest.approx((8000 + 900) / (200000 + 20000) * 1000)
+
+
+def test_change_ranked_within_voivodeship(fixture_db):
+    df = run_query(connect(fixture_db), "change_2014_2024_ranked")
+    assert {"county_name", "voivodeship", "pct_change", "rank_in_voiv"} <= set(df.columns)
+    assert df["pct_change"].round(6).eq(-20.0).all()     # every fixture county fell 20%
+    assert set(df["rank_in_voiv"]) == {1}                 # ties share rank 1
+
+
+def test_missing_report_joins_flags(fixture_db):
+    df = run_query(connect(fixture_db), "missing_data_report")
+    row = df.iloc[0]
+    assert (row["variable"], row["flag_symbol"], row["n"]) == ("wage_index", "x", 1)
+
+
+def test_tfr_validation_joins(fixture_db):
+    df = run_query(connect(fixture_db), "tfr_validation")
+    assert set(df["subregion_id"]) == {"S1", "S2"}
+    assert {"gfr", "tfr"} <= set(df.columns)
+
+
+def test_every_query_runs(fixture_db):
+    conn = connect(fixture_db)
+    files = sorted((SQL_DIR / "queries").glob("*.sql"))
+    assert len(files) == 8
+    for f in files:
+        df = run_query(conn, f.stem, QUERY_PARAMS.get(f.stem))
+        assert isinstance(df, pd.DataFrame) and not df.empty, f.stem
