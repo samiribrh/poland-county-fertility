@@ -1,0 +1,50 @@
+"""Download every configured variable and the territorial units from the BDL API.
+
+The client caches each response on disk (data/raw), so running this twice
+costs no extra API calls.
+"""
+
+from __future__ import annotations
+
+import logging
+
+from src.bdl_client import BDLClient
+from src.config import (
+    COUNTY_LEVEL, SUBREGION_LEVEL, TFR_VARIABLE, VARIABLES, VOIV_LEVEL,
+    WOMEN_AGE_VARIABLES, YEARS,
+)
+
+log = logging.getLogger(__name__)
+
+YEAR_CHUNK = 10  # the API accepts several `year=` parameters; keep URLs short
+
+
+def extract_variable(client: BDLClient, var_id: int, level: int, years: list[int]) -> list[dict]:
+    """Fetch one variable for all units of ``level``; one record per unit with all years."""
+    by_unit: dict[str, dict] = {}
+    for start in range(0, len(years), YEAR_CHUNK):
+        chunk = years[start:start + YEAR_CHUNK]
+        rows = client.get_all_pages(f"data/by-variable/{var_id}", {"unit-level": level, "year": chunk})
+        for unit in rows:
+            record = by_unit.setdefault(unit["id"], {"id": unit["id"], "name": unit["name"], "values": []})
+            record["values"].extend(unit.get("values", []))
+    return list(by_unit.values())
+
+
+def extract_units(client: BDLClient, level: int) -> list[dict]:
+    """Fetch the list of territorial units at ``level`` (id, name, parentId, ...)."""
+    return client.get_all_pages("units", {"level": level})
+
+
+def extract_all(client: BDLClient) -> dict[str, list[dict]]:
+    """Fetch every variable in config plus unit lists and the official TFR."""
+    raw: dict[str, list[dict]] = {}
+    for name, var_id in {**VARIABLES, **WOMEN_AGE_VARIABLES}.items():
+        log.info("Fetching %s (variable %s)", name, var_id)
+        raw[name] = extract_variable(client, var_id, COUNTY_LEVEL, YEARS)
+    if TFR_VARIABLE is not None:
+        log.info("Fetching official TFR (variable %s)", TFR_VARIABLE)
+        raw["tfr"] = extract_variable(client, TFR_VARIABLE, SUBREGION_LEVEL, YEARS)
+    for level in (VOIV_LEVEL, SUBREGION_LEVEL, COUNTY_LEVEL):
+        raw[f"units_{level}"] = extract_units(client, level)
+    return raw

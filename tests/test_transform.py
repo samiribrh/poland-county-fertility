@@ -1,0 +1,88 @@
+"""Tests for flattening API JSON and applying the data-flag policy."""
+
+import logging
+import math
+
+import pandas as pd
+
+from src.transform import apply_flag_policy, clean_observations, flatten, missing_report
+
+RAW = [
+    {
+        "id": "011212001000",
+        "name": "Powiat bocheński",
+        "values": [{"year": "2024", "val": 906, "attrId": 1}],
+    }
+]
+
+
+def test_flatten_keeps_leading_zeros():
+    df = flatten(RAW, "births")
+    row = df.iloc[0]
+    assert row["unit_id"] == "011212001000"
+    assert row["unit_name"] == "Powiat bocheński"
+    assert row["variable"] == "births"
+    assert df["year"].dtype.kind == "i" and row["year"] == 2024
+    assert row["value"] == 906.0
+    assert row["flag"] == 1
+
+
+def test_flatten_empty_input_has_columns():
+    df = flatten([], "births")
+    assert list(df.columns) == ["unit_id", "unit_name", "variable", "year", "value", "flag"]
+    assert df.empty
+
+
+def _same(result, expected):
+    value, reason = result
+    exp_value, exp_reason = expected
+    same_value = (math.isnan(value) and math.isnan(exp_value)) or value == exp_value
+    return same_value and reason == exp_reason
+
+
+def test_flag_policy_cases(caplog):
+    nan = float("nan")
+    assert _same(apply_flag_policy(1, 5.0), (5.0, "ok"))
+    assert _same(apply_flag_policy(0, 0.0), (0.0, "ok"))
+    assert _same(apply_flag_policy(91, 3.0), (nan, "confidential"))
+    assert _same(apply_flag_policy(50, nan), (nan, "not_published"))
+    assert _same(apply_flag_policy(9, 2.0), (2.0, "preliminary"))
+    assert _same(apply_flag_policy(11, 2.0), (2.0, "method_break"))
+    assert _same(apply_flag_policy(15, 2.0), (2.0, "territorial"))
+    with caplog.at_level(logging.WARNING):
+        assert _same(apply_flag_policy(999, 2.0), (nan, "unknown_flag"))
+    assert "999" in caplog.text
+
+
+def test_clean_observations_adds_columns():
+    df = pd.DataFrame(
+        {
+            "unit_id": ["a", "b", "c"],
+            "unit_name": ["A", "B", "C"],
+            "variable": ["births"] * 3,
+            "year": [2010, 2010, 2010],
+            "value": [10.0, 5.0, 7.0],
+            "flag": [1, 9, 11],
+        }
+    )
+    out = clean_observations(df)
+    assert list(out["value_clean"]) == [10.0, 5.0, 7.0]
+    assert list(out["is_preliminary"]) == [False, True, False]
+    assert list(out["method_break"]) == [False, False, True]
+
+
+def test_missing_report_counts():
+    df = pd.DataFrame(
+        {
+            "unit_id": ["a", "b", "c"],
+            "unit_name": ["A", "B", "C"],
+            "variable": ["wage_index"] * 3,
+            "year": [2010, 2010, 2010],
+            "value": [100.0, 1.0, 2.0],
+            "flag": [1, 91, 91],
+        }
+    )
+    report = missing_report(clean_observations(df))
+    assert len(report) == 1
+    row = report.iloc[0]
+    assert (row["variable"], row["year"], row["reason"], row["n"]) == ("wage_index", 2010, "confidential", 2)
