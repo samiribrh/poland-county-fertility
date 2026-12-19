@@ -1,0 +1,107 @@
+"""Tests for the eight analysis plots (synthetic data, no display)."""
+
+import matplotlib
+
+matplotlib.use("Agg")
+
+import numpy as np
+import pandas as pd
+import pytest
+from matplotlib.figure import Figure
+
+from src import plots
+
+CAUSAL_WORDS = ("cause", "effect", "drive", "impact")
+rng = np.random.default_rng(0)
+VOIVS = ["Małopolskie", "Mazowieckie", "Śląskie"]
+
+
+@pytest.fixture
+def metrics_named():
+    rows = []
+    for i in range(30):
+        for year in (2014, 2024):
+            rows.append(
+                {
+                    "county_id": f"c{i}", "year": year, "voivodeship": VOIVS[i % 3],
+                    "county_type": "city" if i % 4 == 0 else "land",
+                    "type": ["Resilient", "Struggling", "Fast decline"][i % 3],
+                    "gfr": rng.normal(40 if year == 2014 else 32, 5),
+                    "wage_index": rng.normal(95, 12), "unemployment": rng.normal(6, 2),
+                    "nursery_places_per_100": rng.normal(15, 5), "dwellings_per_1000": rng.normal(5, 2),
+                    "net_migration": rng.normal(0, 3), "urban_share": rng.uniform(20, 100),
+                }
+            )
+    return pd.DataFrame(rows)
+
+
+@pytest.fixture
+def national():
+    years = list(range(2002, 2025))
+    return pd.DataFrame({"year": years, "births": np.linspace(380_000, 250_000, 23),
+                         "gfr": np.linspace(38, 33, 23)})
+
+
+@pytest.fixture
+def voiv_by_year():
+    return pd.DataFrame(
+        [{"voivodeship": v, "year": y, "gfr": 40 - (y - 2002) * 0.3 + k}
+         for k, v in enumerate(VOIVS) for y in range(2002, 2025)]
+    )
+
+
+@pytest.fixture
+def validation():
+    gfr = rng.uniform(28, 45, 20)
+    return pd.DataFrame({"subregion_id": [f"s{i}" for i in range(20)], "gfr": gfr, "tfr": gfr / 30})
+
+
+@pytest.fixture
+def all_figures(metrics_named, national, voiv_by_year, validation):
+    return {
+        "distribution": plots.plot_gfr_distribution(metrics_named),
+        "by_voivodeship": plots.plot_gfr_by_voivodeship(metrics_named, 2024),
+        "city_vs_land": plots.plot_city_vs_land(metrics_named, 2024),
+        "national_trend": plots.plot_national_trend(national, break_years=[2010]),
+        "voiv_small_multiples": plots.plot_voiv_small_multiples(voiv_by_year),
+        "wage_vs_gfr": plots.plot_wage_vs_gfr(metrics_named, 2024),
+        "correlation": plots.plot_correlation_heatmap(metrics_named, 2024),
+        "tfr_validation": plots.plot_tfr_validation(validation, rho=0.91),
+    }
+
+
+def _titles(fig: Figure) -> list[str]:
+    texts = [ax.get_title() for ax in fig.axes]
+    if fig._suptitle is not None:
+        texts.append(fig._suptitle.get_text())
+    return [t for t in texts if t]
+
+
+def test_every_plot_returns_titled_figure(all_figures):
+    assert len(all_figures) == 8
+    for name, fig in all_figures.items():
+        assert isinstance(fig, Figure), name
+        assert fig.axes, name
+        assert _titles(fig), f"{name} has no title"
+
+
+def test_no_causal_words(all_figures):
+    for name, fig in all_figures.items():
+        for title in _titles(fig):
+            assert not any(w in title.lower() for w in CAUSAL_WORDS), (name, title)
+
+
+def test_plots_tolerate_nan(metrics_named):
+    df = metrics_named.copy()
+    df.loc[df.sample(frac=0.25, random_state=1).index, "gfr"] = np.nan
+    fig = plots.plot_wage_vs_gfr(df, 2024)
+    n_valid = df[(df["year"] == 2024)].dropna(subset=["gfr", "wage_index"]).shape[0]
+    n_points = sum(len(c.get_offsets()) for c in fig.axes[0].collections if hasattr(c, "get_offsets"))
+    assert n_points == n_valid   # NaN rows dropped, never plotted as zeros
+    plots.plot_gfr_distribution(df)
+    plots.plot_correlation_heatmap(df, 2024)
+
+
+def test_save_all_writes_png(tmp_path, all_figures):
+    plots.save_all(all_figures, tmp_path)
+    assert sorted(p.stem for p in tmp_path.glob("*.png")) == sorted(all_figures)

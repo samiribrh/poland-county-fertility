@@ -87,3 +87,11 @@ def fixture_db(tmp_path):
     path = tmp_path / "fixture.db"
     build_fixture_db(path)
     return path
+
+
+@pytest.fixture(autouse=True)
+def _close_figures():
+    """Close matplotlib figures after each test so they don't pile up."""
+    yield
+    import matplotlib.pyplot as plt
+    plt.close("all")
