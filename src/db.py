@@ -48,7 +48,9 @@ def run_query(conn: sqlite3.Connection, name: str, params: dict | None = None) -
 # --- Ready-made views used by the notebook and the Streamlit app -------------
 METRICS_NAMED_SQL = """
 SELECT m.*, c.name, c.county_type, c.teryt, c.subregion_id,
-       v.name AS voivodeship, t.type, t.quality_grade
+       v.name AS voivodeship,
+       c.name || ' (' || v.name || ')' AS label,   -- unique: 10 county names occur twice in Poland
+       t.type, t.quality_grade
 FROM county_metrics AS m
 JOIN counties       AS c ON c.county_id = m.county_id
 JOIN voivodeships   AS v ON v.voiv_id   = c.voiv_id

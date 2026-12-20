@@ -88,3 +88,11 @@ def test_load_national_is_weighted(fixture_db):
     women = 200000 + 20000 + 20000 + 150000
     assert df.loc[2024, "births"] == births
     assert df.loc[2024, "gfr"] == pytest.approx(births / women * 1000)
+
+
+def test_metrics_named_label_is_unique_per_county(fixture_db):
+    from src.db import load_metrics_named
+
+    df = load_metrics_named(connect(fixture_db))
+    assert df.groupby("label")["county_id"].nunique().max() == 1
+    assert "Powiat bocheński (Małopolskie)" in set(df["label"])

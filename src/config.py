@@ -83,8 +83,10 @@ FLAG_POLICY: dict[int, str] = {
 # --- Deployment / map --------------------------------------------------------
 # Raw GitHub URL of data/project.db; set in Task 13 after the repo exists.
 DB_DOWNLOAD_URL: str = ""
-# County (powiat) boundaries; chosen in Task 12.
-GEOJSON_URL: str = ""
+# County (powiat) boundaries, simplified, public domain (github.com/jusuff/PolandGeoJson),
+# derived from official PRG administrative borders; properties.terc = 4-digit TERYT code.
+GEOJSON_URL: str = "https://raw.githubusercontent.com/jusuff/PolandGeoJson/main/data/poland.counties.json"
+GEOJSON_CACHE: Path = DATA_DIR / "cache" / "poland.counties.json"
 
 # --- Business-rule thresholds (Task 7) ---------------------------------------
 TYPOLOGY: dict[str, float] = {
