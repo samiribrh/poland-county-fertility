@@ -10,7 +10,7 @@ import logging
 
 from src.bdl_client import BDLClient
 from src.config import (
-    COUNTY_LEVEL, SUBREGION_LEVEL, TFR_VARIABLE, VARIABLES, VOIV_LEVEL,
+    COUNTY_LEVEL, STITCHED_VARIABLES, SUBREGION_LEVEL, TFR_VARIABLE, VARIABLES, VOIV_LEVEL,
     WOMEN_AGE_VARIABLES, YEARS,
 )
 
@@ -31,6 +31,23 @@ def extract_variable(client: BDLClient, var_id: int, level: int, years: list[int
     return list(by_unit.values())
 
 
+def extract_stitched(
+    client: BDLClient, parts: list[tuple[int, int, int]], level: int, years: list[int]
+) -> list[dict]:
+    """Join a series GUS publishes under different IDs in different years.
+
+    ``parts`` = [(variable_id, first_year, last_year), ...]; each ID is asked
+    only for its own years, then the values are merged per unit.
+    """
+    by_unit: dict[str, dict] = {}
+    for var_id, first, last in parts:
+        part_years = [y for y in years if first <= y <= last]
+        for unit in extract_variable(client, var_id, level, part_years):
+            record = by_unit.setdefault(unit["id"], {"id": unit["id"], "name": unit["name"], "values": []})
+            record["values"].extend(unit["values"])
+    return list(by_unit.values())
+
+
 def extract_units(client: BDLClient, level: int) -> list[dict]:
     """Fetch the list of territorial units at ``level`` (id, name, parentId, ...)."""
     return client.get_all_pages("units", {"level": level})
@@ -42,6 +59,9 @@ def extract_all(client: BDLClient) -> dict[str, list[dict]]:
     for name, var_id in {**VARIABLES, **WOMEN_AGE_VARIABLES}.items():
         log.info("Fetching %s (variable %s)", name, var_id)
         raw[name] = extract_variable(client, var_id, COUNTY_LEVEL, YEARS)
+    for name, parts in STITCHED_VARIABLES.items():
+        log.info("Fetching %s (stitched from %s)", name, [p[0] for p in parts])
+        raw[name] = extract_stitched(client, parts, COUNTY_LEVEL, YEARS)
     if TFR_VARIABLE is not None:
         log.info("Fetching official TFR (variable %s)", TFR_VARIABLE)
         raw["tfr"] = extract_variable(client, TFR_VARIABLE, SUBREGION_LEVEL, YEARS)

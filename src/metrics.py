@@ -36,7 +36,7 @@ def build_county_metrics(obs_h: pd.DataFrame) -> pd.DataFrame:
     wide = obs_h.pivot_table(
         index=["county_id", "year"], columns="variable", values="value", aggfunc="first", dropna=False
     )
-    for col in PASS_THROUGH + WOMEN_GROUPS + ["nursery_places", "children_0_2"]:
+    for col in PASS_THROUGH + WOMEN_GROUPS + ["nursery_places", "children_0_2", "nursery_places_per_1000"]:
         if col not in wide.columns:
             wide[col] = np.nan
 
@@ -45,7 +45,9 @@ def build_county_metrics(obs_h: pd.DataFrame) -> pd.DataFrame:
     wide["gfr"] = gfr(wide["births"], wide["women_15_49"])
     wide["crude_birth_rate"] = wide["births"] / wide["population"].where(wide["population"] > 0) * 1000
     children = wide["children_0_2"].where(wide["children_0_2"] > 0)
-    wide["nursery_places_per_100"] = wide["nursery_places"] / children * 100
+    from_counts = wide["nursery_places"] / children * 100
+    # GUS publishes the indicator per 1000 children up to 3; prefer it when present
+    wide["nursery_places_per_100"] = (wide["nursery_places_per_1000"] / 10).fillna(from_counts)
     return wide.reset_index()[METRIC_COLUMNS]
 
 

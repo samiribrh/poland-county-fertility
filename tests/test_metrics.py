@@ -75,3 +75,9 @@ def test_spearman_perfect_rank():
     merged, rho = validate_against_tfr(sub, tfr)
     assert len(merged) == 4
     assert rho == pytest.approx(1.0)
+
+
+def test_nursery_indicator_per_1000_converted_to_per_100():
+    values = {"births": 1.0, "nursery_places_per_1000": 250.0}
+    m = build_county_metrics(pd.DataFrame(harmonised("A", 2024, values)))
+    assert m.iloc[0]["nursery_places_per_100"] == pytest.approx(25.0)
