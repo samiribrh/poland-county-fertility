@@ -3,7 +3,7 @@
 
 Individual project: *Python and SQL: intro* (WNE UW, winter 2026/27).
 
-**Live dashboard:** `<Streamlit Community Cloud URL — added after deployment>`
+**Live dashboard:** https://poland-county-fertility.streamlit.app/
 
 ---
 
@@ -97,7 +97,7 @@ pytest -q
 | **SQL**: SQLite, multi-table JOINs, aggregations | `sql/schema.sql` (9 tables, FKs); `sql/queries/`: `top_bottom_counties` (3-table JOIN, `ROW_NUMBER`, `UNION ALL`), `voiv_gfr_by_year` (JOIN + `GROUP BY` + `HAVING` with a correlated subquery: complete years only), `city_vs_land_trend` (same), `change_2014_2024_ranked` (3 CTEs + `RANK() OVER (PARTITION BY …)`), `wage_quintiles_gfr` (`NTILE`), `missing_data_report` (3-table JOIN + aggregation), `typology_by_voiv`, `tfr_validation` (CTE + JOIN); executed from Python by `src/db.py::run_query` |
 | **5–10 Seaborn/Matplotlib plots** (distributions, categorical, trends) | `src/plots.py`, 8 figures: distribution (histogram+KDE), by voivodeship (box), city vs land (violin), national trend, voivodeship small multiples, wage vs GFR (scatter + fit), correlation heatmap, TFR validation |
 | **Streamlit dashboard**: user filters, dynamic charts | `app.py` (5 sidebar filters + per-tab selectors; every chart and table recomputed from the filtered data; interactive county map) |
-| Deployment on Streamlit Community Cloud | link at the top of this file |
+| Deployment on Streamlit Community Cloud | https://poland-county-fertility.streamlit.app/ |
 
 ## 6. Database schema
 
@@ -159,4 +159,4 @@ erDiagram
 ```bash
 streamlit run app.py        # opens http://localhost:8501
 ```
-Deployed version: see the link at the top. It reads only `data/project.db` and makes no API calls.
+Deployed version: https://poland-county-fertility.streamlit.app/ (Streamlit Community Cloud, built from https://github.com/samiribrh/poland-county-fertility). It reads only `data/project.db` and makes no API calls.
