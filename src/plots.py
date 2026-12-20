@@ -32,6 +32,17 @@ LABELS = {
 }
 
 
+# Polish letters sort right after their Latin base letter (Ł after L, Ś after S, ...).
+_POLISH_ORDER = str.maketrans({"Ą": "Az", "Ć": "Cz", "Ę": "Ez", "Ł": "Lz", "Ń": "Nz", "Ó": "Oz",
+                               "Ś": "Sz", "Ź": "Zy", "Ż": "Zz", "ą": "az", "ć": "cz", "ę": "ez",
+                               "ł": "lz", "ń": "nz", "ó": "oz", "ś": "sz", "ź": "zy", "ż": "zz"})
+
+
+def polish_sort_key(name: str) -> str:
+    """Sort key giving Polish alphabetical order for voivodeship/county names."""
+    return name.translate(_POLISH_ORDER)
+
+
 def _style() -> None:
     sns.set_theme(style="whitegrid", context="notebook")
     plt.rcParams.update({
@@ -106,8 +117,10 @@ def plot_voiv_small_multiples(voiv_by_year: pd.DataFrame) -> Figure:
     _style()
     df = voiv_by_year.dropna(subset=["gfr"])
     average = df.groupby("year")["gfr"].mean()
-    grid = sns.FacetGrid(df, col="voivodeship", col_wrap=4, height=2, aspect=1.4, sharey=True)
-    for ax, (name, part) in zip(grid.axes.flat, df.groupby("voivodeship", sort=True)):
+    order = sorted(df["voivodeship"].unique(), key=polish_sort_key)
+    grid = sns.FacetGrid(df, col="voivodeship", col_order=order, col_wrap=4, height=2, aspect=1.4, sharey=True)
+    for ax, name in zip(grid.axes.flat, order):
+        part = df[df["voivodeship"] == name]
         ax.plot(average.index, average.values, color=NEUTRAL, linewidth=1)
         ax.plot(part["year"], part["gfr"], color=BLUE)
         ax.set_title(name, fontsize=9)
@@ -146,10 +159,15 @@ def plot_correlation_heatmap(metrics: pd.DataFrame, year: int) -> Figure:
     df = metrics.loc[metrics["year"] == year, cols].dropna(axis=1, how="all")
     corr = df.corr()
     names = [LABELS[c].split(" (")[0] for c in corr.columns]
+    # lower triangle only: drop the first row/last column (they would be empty) and the 1.00 diagonal
+    corr = corr.iloc[1:, :-1]
+    upper = np.triu(np.ones_like(corr, dtype=bool), k=1)
     fig, ax = plt.subplots(figsize=(8, 6.5))
-    sns.heatmap(corr, ax=ax, cmap=DIVERGING, vmin=-1, vmax=1, center=0, annot=True, fmt=".2f",
-                linewidths=2, linecolor="white", xticklabels=names, yticklabels=names,
+    sns.heatmap(corr, mask=upper, ax=ax, cmap=DIVERGING, vmin=-1, vmax=1, center=0, annot=True, fmt=".2f",
+                linewidths=2, linecolor="white", xticklabels=names[:-1], yticklabels=names[1:],
                 cbar_kws={"label": "Pearson correlation"})
+    ax.set(xlabel="", ylabel="")
+    ax.grid(False)
     ax.set_title(f"Correlation between county indicators, {year}")
     plt.setp(ax.get_xticklabels(), rotation=35, ha="right")
     fig.tight_layout()

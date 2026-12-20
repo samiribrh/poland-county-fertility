@@ -42,7 +42,7 @@ def county_type(name: str) -> str:
 def city_base_name(name: str) -> str:
     """'City with powiat status Wałbrzych since 2013' → 'Wałbrzych'."""
     base = re.sub(r"^(City with powiat status|Powiat m\.)\s*", "", name)
-    return re.sub(r"\s+(since|od)\s+\d{4}$", "", base).strip()
+    return re.sub(r"\s+(since|od|to|do)\s+\d{4}$", "", base).strip()
 
 
 def build_unit_tables(
@@ -71,39 +71,63 @@ def build_unit_tables(
     return voivodeships, subregions, counties
 
 
-# --- Split detection ---------------------------------------------------------
-def detect_splits(obs: pd.DataFrame, years: list[int]) -> pd.DataFrame:
-    """Find counties created during the period and the land county they came from.
+# --- Split / merge detection -------------------------------------------------
+SPLIT_JUMP = SPLIT_DROP  # same threshold for a county that suddenly gains a city
 
-    Rule: a unit whose births start after the first year is "new" in year Y.
-    Its parent is a county in the same voivodeship whose births fell by more
-    than 40% in Y, preferring one whose name matches the city's name.
+
+def _find_partner(uid: str, before_year: int, after_year: int, series: pd.DataFrame,
+                  names: pd.Series, direction: str) -> str | None:
+    """Find the county that lost (direction='drop') or gained ('rise') >40% of births
+    between two years, in the same voivodeship; prefer a name match with the city."""
+    candidates = []
+    for other in series.index:
+        if other == uid or voiv_id_of(other) != voiv_id_of(uid):
+            continue
+        before, after = series.loc[other].get(before_year), series.loc[other].get(after_year)
+        if pd.isna(before) or pd.isna(after) or before <= 0:
+            continue
+        change = (after - before) / before
+        if (direction == "drop" and change < -SPLIT_DROP) or (direction == "rise" and change > SPLIT_JUMP):
+            candidates.append(other)
+    base = city_base_name(names[uid]).lower()[:5]
+    named = [c for c in candidates if base and base in names[c].lower()]
+    if named:
+        return named[0]
+    return candidates[0] if len(candidates) == 1 else None
+
+
+def detect_splits(obs: pd.DataFrame, years: list[int]) -> pd.DataFrame:
+    """Find units that appear or disappear during the period and map them to a stable county.
+
+    - A unit whose births START after the first year (a city split off in year Y)
+      is merged into the county whose births DROPPED by >40% in Y.
+    - A unit whose births END before the last year (a city absorbed in year Y)
+      is merged into the county whose births ROSE by >40% in Y.
+    Name matches ("Wałbrzych" ↔ "wałbrzyski") are preferred.
     Returns ``unit_map(original_unit_id, county_id, reason)`` for all units.
     """
     births = obs[obs["variable"] == "births"].dropna(subset=["value_clean"])
     names = obs.drop_duplicates("unit_id").set_index("unit_id")["unit_name"]
     series = births.pivot_table(index="unit_id", columns="year", values="value_clean")
     first_year = births.groupby("unit_id")["year"].min()
+    last_year = births.groupby("unit_id")["year"].max()
 
     mapping = {uid: (uid, "unchanged") for uid in names.index}
-    for uid, start in first_year.items():
-        if start <= years[0]:
+    for uid in series.index:
+        start, end = first_year[uid], last_year[uid]
+        if start > years[0]:          # appeared: split off from a county
+            partner = _find_partner(uid, start - 1, start, series, names, "drop")
+            reason = f"split {start}: merged into {{}}"
+        elif end < years[-1]:         # disappeared: absorbed by a county
+            partner = _find_partner(uid, end, end + 1, series, names, "rise")
+            reason = f"merged {end + 1}: absorbed by {{}}"
+        else:
             continue
-        candidates = []
-        for other in series.index:
-            if other == uid or voiv_id_of(other) != voiv_id_of(uid):
-                continue
-            before, after = series.loc[other].get(start - 1), series.loc[other].get(start)
-            if pd.notna(before) and pd.notna(after) and before > 0 and (before - after) / before > SPLIT_DROP:
-                candidates.append(other)
-        base = city_base_name(names[uid]).lower()[:5]
-        named = [c for c in candidates if base and base in names[c].lower()]
-        chosen = named[0] if named else (candidates[0] if len(candidates) == 1 else None)
-        if chosen is None:
-            log.warning("Unit %s (%s) starts in %s but no parent county found", uid, names[uid], start)
+        if partner is None:
+            log.warning("Unit %s (%s) changes in the period but no partner county found", uid, names[uid])
             continue
-        mapping[uid] = (chosen, f"split {start}: merged into {names[chosen]}")
-        log.info("Harmonisation: %s → %s (split in %s)", names[uid], names[chosen], start)
+        mapping[uid] = (partner, reason.format(names[partner]))
+        log.info("Harmonisation: %s → %s", names[uid], names[partner])
 
     return pd.DataFrame(
         [(orig, cid, reason) for orig, (cid, reason) in mapping.items()],

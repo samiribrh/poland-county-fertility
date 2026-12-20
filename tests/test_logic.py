@@ -11,6 +11,7 @@ from src.logic import classify_all, classify_county, detect_anomalies, grade_dat
 NAN = math.nan
 MEDIAN = 40.0
 NATIONAL = -20.0  # national GFR % change 2014→2024
+WAGE_MEDIAN = 100.0
 
 
 @pytest.mark.parametrize(
@@ -25,12 +26,12 @@ NATIONAL = -20.0  # national GFR % change 2014→2024
     ],
 )
 def test_classify_county_branches(gfr_value, wage, pct, expected):
-    assert classify_county(gfr_value, MEDIAN, wage, pct, NATIONAL) == expected
+    assert classify_county(gfr_value, MEDIAN, wage, WAGE_MEDIAN, pct, NATIONAL) == expected
 
 
 def test_fast_decline_boundary_is_strict():
     # exactly national - margin (−30) is NOT fast decline
-    assert classify_county(45.0, MEDIAN, 110.0, -30.0, NATIONAL) == "Prosperous & fertile"
+    assert classify_county(45.0, MEDIAN, 110.0, WAGE_MEDIAN, -30.0, NATIONAL) == "Prosperous & fertile"
 
 
 def test_classify_all_uses_national_change():
@@ -49,6 +50,12 @@ def test_classify_all_uses_national_change():
     assert out.loc["A", "type"] == "Fast decline"
     assert out.loc["A", "period"] == "2014-2024"
     assert out.loc["B", "type"] == "Resilient"
+
+
+def test_wage_threshold_is_county_median_not_100():
+    # every county below the national index 100, but split by the county median (85)
+    assert classify_county(45.0, MEDIAN, 88.0, 85.0, -15.0, NATIONAL) == "Prosperous & fertile"
+    assert classify_county(45.0, MEDIAN, 80.0, 85.0, -15.0, NATIONAL) == "Resilient"
 
 
 def _obs(missing_share: float) -> pd.DataFrame:

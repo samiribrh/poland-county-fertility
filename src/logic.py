@@ -18,15 +18,20 @@ from src.metrics import change_between, gfr
 
 
 def classify_county(
-    gfr_value: float, gfr_median: float, wage_index: float, pct_change: float, national_pct_change: float
+    gfr_value: float, gfr_median: float, wage_index: float, wage_median: float,
+    pct_change: float, national_pct_change: float,
 ) -> str:
-    """Return the county type. Rules are checked in order; the first match wins."""
-    inputs = [gfr_value, gfr_median, wage_index, pct_change, national_pct_change]
+    """Return the county type. Rules are checked in order; the first match wins.
+
+    "Prosperous" means wages at or above the MEDIAN county (not the national
+    average of 100, which a few big cities pull up: only ~28 of 380 counties exceed it).
+    """
+    inputs = [gfr_value, gfr_median, wage_index, wage_median, pct_change, national_pct_change]
     if any(x is None or math.isnan(x) for x in inputs):
         return "Insufficient data"
     if pct_change < national_pct_change - TYPOLOGY["fast_decline_margin_pp"]:
         return "Fast decline"
-    rich = wage_index >= TYPOLOGY["wage_ref"]
+    rich = wage_index >= wage_median
     fertile = gfr_value >= gfr_median
     if rich and fertile:
         return "Prosperous & fertile"
@@ -50,13 +55,15 @@ def classify_all(metrics: pd.DataFrame, y0: int = 2014, y1: int = 2024) -> pd.Da
 
     end = metrics[metrics["year"] == y1].set_index("county_id")
     median = end["gfr"].median()
+    wage_median = end["wage_index"].median()
     changes = change_between(metrics, "gfr", y0, y1).set_index("county_id")
 
     rows = []
     for county_id in end.index:
         pct = changes["pct_change"].get(county_id, math.nan)
         county_type = classify_county(
-            end.at[county_id, "gfr"], median, end.at[county_id, "wage_index"], pct, national_change
+            end.at[county_id, "gfr"], median, end.at[county_id, "wage_index"], wage_median,
+            pct, national_change,
         )
         rows.append({"county_id": county_id, "period": f"{y0}-{y1}", "type": county_type})
     return pd.DataFrame(rows, columns=["county_id", "period", "type"])

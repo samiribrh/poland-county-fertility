@@ -95,3 +95,17 @@ def test_build_unit_tables():
     assert row["voiv_id"] == "030200000000"
     assert row["county_type"] == "city"
     assert row["teryt"] == "0265"
+
+
+def test_detect_unit_that_ends_merges_into_absorbing_county():
+    # Wałbrzych was a city county until 2002, then part of the land county 2003-2012.
+    old_city = "030210265000"
+    rows = (
+        obs_rows(old_city, "City with powiat status Wałbrzych to 2002", "births", {2002: 1000})
+        + obs_rows(LAND, "Powiat wałbrzyski", "births", {2002: 500, 2003: 1450, 2004: 1480})
+        + obs_rows(OTHER, "Powiat dzierżoniowski", "births", {2002: 900, 2003: 880, 2004: 870})
+    )
+    unit_map = detect_splits(pd.DataFrame(rows), [2002, 2003, 2004]).set_index("original_unit_id")
+    assert unit_map.loc[old_city, "county_id"] == LAND
+    assert "merged" in unit_map.loc[old_city, "reason"] and "2003" in unit_map.loc[old_city, "reason"]
+    assert unit_map.loc[OTHER, "reason"] == "unchanged"

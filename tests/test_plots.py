@@ -105,3 +105,18 @@ def test_plots_tolerate_nan(metrics_named):
 def test_save_all_writes_png(tmp_path, all_figures):
     plots.save_all(all_figures, tmp_path)
     assert sorted(p.stem for p in tmp_path.glob("*.png")) == sorted(all_figures)
+
+
+def test_heatmap_has_no_generic_axis_labels(metrics_named):
+    df = metrics_named.copy()
+    df.columns.name = "variable"          # as produced by pivot_table in the pipeline
+    ax = plots.plot_correlation_heatmap(df, 2024).axes[0]
+    assert ax.get_xlabel() == "" and ax.get_ylabel() == ""
+
+
+def test_small_multiples_sorted_alphabetically_polish_aware():
+    names = ["Łódzkie", "Lubuskie", "Śląskie", "Opolskie", "Świętokrzyskie", "Zachodniopomorskie"]
+    df = pd.DataFrame([{"voivodeship": v, "year": y, "gfr": 30.0} for v in names for y in (2002, 2003)])
+    fig = plots.plot_voiv_small_multiples(df)
+    titles = [ax.get_title() for ax in fig.axes if ax.get_title()]
+    assert titles == ["Lubuskie", "Łódzkie", "Opolskie", "Śląskie", "Świętokrzyskie", "Zachodniopomorskie"]

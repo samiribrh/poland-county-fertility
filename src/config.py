@@ -89,7 +89,6 @@ GEOJSON_URL: str = ""
 # --- Business-rule thresholds (Task 7) ---------------------------------------
 TYPOLOGY: dict[str, float] = {
     "fast_decline_margin_pp": 10.0,   # pp below the national % change
-    "wage_ref": 100.0,                # wage index of Poland = 100
     "grade_a_max_missing": 0.05,
     "grade_b_max_missing": 0.20,
     "anomaly_jump_pct": 30.0,
