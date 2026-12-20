@@ -69,3 +69,11 @@ def test_choropleth_returns_none_when_no_values():
 
     values = pd.DataFrame({"teryt": ["1201"], "value": [float("nan")]})
     assert choropleth_figure(tiny_geojson(["1201"]), values, "GFR") is None
+
+
+def test_choropleth_ignores_codes_without_polygon():
+    from src.geo import choropleth_figure
+
+    values = pd.DataFrame({"teryt": ["1201", "0263"], "value": [30.0, 30.0]})   # 0263: no polygon (old unit)
+    fig = choropleth_figure(tiny_geojson(["1201"]), values, "GFR")
+    assert list(fig.data[1].locations) == ["1201"]

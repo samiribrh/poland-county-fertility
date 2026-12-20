@@ -98,8 +98,9 @@ def line_chart(wide: pd.DataFrame, y_title: str, colors: dict | None = None) -> 
 
 def table(df: pd.DataFrame, **kwargs) -> None:
     """Dataframe with readable column names and one decimal for numbers."""
-    counts = {"births", "women_15_49", "population", "n"}
-    columns = {c: st.column_config.NumberColumn(SHORT.get(c, c), format="%d" if c in counts else "%.1f")
+    counts = {"births", "women_15_49", "population", "n", "first_year", "last_year"}
+    columns = {c: st.column_config.NumberColumn(SHORT.get(c, c.replace("_", " ").capitalize()),
+                                                format="%d" if c in counts else "%.1f")
                for c in df.columns if pd.api.types.is_numeric_dtype(df[c])}
     columns.update({c: st.column_config.TextColumn(SHORT.get(c, c.replace("_", " ").capitalize()))
                     for c in df.columns if c not in columns})
@@ -197,7 +198,7 @@ with tabs[1]:
             st.info(f"No county data for {METRICS[metric]} in {year} (this series starts later).")
         else:
             st.plotly_chart(fig, width="stretch")
-            n_values = values["value"].notna().sum()
+            n_values = len(fig.data[1].locations)
             st.caption(f"{METRICS[metric]}, {year}. Grey = no data or not in the current filter "
                        f"({len(borders['features']) - n_values} of {len(borders['features'])} polygons). "
                        "Borders: jusuff/PolandGeoJson (public domain).")

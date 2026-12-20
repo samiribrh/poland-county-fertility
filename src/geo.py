@@ -69,10 +69,11 @@ def choropleth_figure(geojson: dict, values: pd.DataFrame, label: str):
     """
     import plotly.graph_objects as go
 
+    names = {f["properties"][KEY_PROPERTY]: f["properties"].get("name", "") for f in geojson["features"]}
     numeric = values.assign(value=pd.to_numeric(values["value"], errors="coerce")).dropna(subset=["value"])
+    numeric = numeric[numeric["teryt"].isin(names)]   # e.g. a pre-2003 unit has no polygon on today's map
     if numeric.empty:
         return None
-    names = {f["properties"][KEY_PROPERTY]: f["properties"].get("name", "") for f in geojson["features"]}
     all_codes = list(names)
     common = {"geojson": geojson, "featureidkey": f"properties.{KEY_PROPERTY}", "marker_line_color": "white",
               "marker_line_width": 0.4}
