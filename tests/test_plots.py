@@ -120,3 +120,19 @@ def test_small_multiples_sorted_alphabetically_polish_aware():
     fig = plots.plot_voiv_small_multiples(df)
     titles = [ax.get_title() for ax in fig.axes if ax.get_title()]
     assert titles == ["Lubuskie", "Łódzkie", "Opolskie", "Śląskie", "Świętokrzyskie", "Zachodniopomorskie"]
+
+
+def test_small_multiples_title_follows_data_years(voiv_by_year):
+    fig = plots.plot_voiv_small_multiples(voiv_by_year[voiv_by_year["year"].between(2010, 2015)])
+    assert "2010–2015" in fig._suptitle.get_text()
+
+
+def test_national_trend_marks_breaks_with_label(national):
+    fig = plots.plot_national_trend(national, break_years=[2010, 2020], break_label="census rebasing")
+    texts = [t.get_text() for t in fig.axes[0].texts]
+    assert texts.count("census rebasing") == 2
+    assert "2002–2024" in fig._suptitle.get_text()
+
+
+def test_distribution_ylabel_is_density(metrics_named):
+    assert plots.plot_gfr_distribution(metrics_named).axes[0].get_ylabel() == "Density"

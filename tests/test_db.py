@@ -96,3 +96,45 @@ def test_metrics_named_label_is_unique_per_county(fixture_db):
     df = load_metrics_named(connect(fixture_db))
     assert df.groupby("label")["county_id"].nunique().max() == 1
     assert "Powiat bocheński (Małopolskie)" in set(df["label"])
+
+
+def test_ensure_database_replaces_empty_file(tmp_path, monkeypatch, fixture_db):
+    from src.db import ensure_database
+
+    target = tmp_path / "data" / "project.db"
+    target.parent.mkdir()
+    target.write_bytes(b"")                     # what sqlite3.connect leaves behind
+
+    class Resp:
+        content = fixture_db.read_bytes()
+        def raise_for_status(self): pass
+
+    monkeypatch.setattr("src.db.requests.get", lambda url, timeout: Resp())
+    ensure_database(target, "http://example.invalid/project.db")
+    assert target.stat().st_size > 0
+    assert not run_query(connect(target), "missing_data_report").empty
+
+
+def test_ensure_database_keeps_valid_file(fixture_db, monkeypatch):
+    from src.db import ensure_database
+
+    monkeypatch.setattr("src.db.requests.get", lambda *a, **k: (_ for _ in ()).throw(AssertionError("no download")))
+    assert ensure_database(fixture_db, "http://example.invalid") == fixture_db
+
+
+def test_voiv_gfr_skips_incomplete_years(fixture_db):
+    conn = connect(fixture_db)
+    conn.execute("UPDATE county_metrics SET births = NULL WHERE county_id = '011212001000' AND year = 2014")
+    conn.commit()
+    df = run_query(conn, "voiv_gfr_by_year")
+    assert not ((df["voivodeship"] == "Małopolskie") & (df["year"] == 2014)).any()
+    assert ((df["voivodeship"] == "Małopolskie") & (df["year"] == 2024)).any()
+
+
+def test_national_skips_incomplete_years(fixture_db):
+    from src.db import load_national
+
+    conn = connect(fixture_db)
+    conn.execute("UPDATE county_metrics SET births = NULL WHERE county_id = '011212001000' AND year = 2014")
+    conn.commit()
+    assert list(load_national(conn)["year"]) == [2024]

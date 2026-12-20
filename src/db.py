@@ -6,6 +6,7 @@ import sqlite3
 from pathlib import Path
 
 import pandas as pd
+import requests
 
 from src.config import SQL_DIR
 
@@ -14,6 +15,36 @@ LOAD_ORDER = [
     "voivodeships", "counties", "unit_map", "variables", "flags",
     "observations", "county_metrics", "county_typology", "official_tfr",
 ]
+
+
+def _is_valid_database(path: Path) -> bool:
+    """True if the file exists, is not empty and contains the project tables."""
+    if not path.exists() or path.stat().st_size == 0:
+        return False
+    try:
+        with sqlite3.connect(f"file:{path}?mode=ro", uri=True) as conn:
+            return conn.execute(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='county_metrics'"
+            ).fetchone()[0] == 1
+    except sqlite3.DatabaseError:
+        return False
+
+
+def ensure_database(path: Path | str, url: str) -> Path:
+    """Return a usable DB path; download the published database if the file is missing, empty or broken."""
+    path = Path(path)
+    if _is_valid_database(path):
+        return path
+    if not url:
+        raise FileNotFoundError(
+            f"{path} not found. Run `python scripts/run_pipeline.py` (needs a BDL API key) "
+            "or set DB_DOWNLOAD_URL in src/config.py."
+        )
+    response = requests.get(url, timeout=120)
+    response.raise_for_status()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(response.content)
+    return path
 
 
 def connect(path: Path | str) -> sqlite3.Connection:
@@ -67,6 +98,7 @@ SELECT year,
 FROM county_metrics
 WHERE births IS NOT NULL AND women_15_49 IS NOT NULL
 GROUP BY year
+HAVING COUNT(*) = (SELECT COUNT(*) FROM counties)   -- only years where every county has data
 ORDER BY year
 """
 

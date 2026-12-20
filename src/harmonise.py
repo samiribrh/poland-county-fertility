@@ -149,7 +149,7 @@ def _weighted_mean(group: pd.DataFrame) -> float:
 def harmonise(obs: pd.DataFrame, unit_map: pd.DataFrame, population: pd.DataFrame | None) -> pd.DataFrame:
     """Re-express observations on analysis units: ``county_id, variable, year, value``.
 
-    Count variables are summed (NaN stays NaN if every part is NaN). Rates and
+    Count variables are summed; if any part is missing the total is NaN. Rates and
     indices get a population-weighted mean of the parts (an approximation,
     documented in the README).
     """
@@ -164,7 +164,9 @@ def harmonise(obs: pd.DataFrame, unit_map: pd.DataFrame, population: pd.DataFram
 
     keys = ["county_id", "variable", "year"]
     counts = df[df["variable"].isin(COUNT_VARIABLES)]
-    summed = counts.groupby(keys)["value_clean"].sum(min_count=1).rename("value")
+    # if ANY part of a merged unit is missing, the total is unknown (NaN), not too small
+    summed = counts.groupby(keys)["value_clean"].agg(
+        lambda s: s.sum() if s.notna().all() else np.nan).rename("value")
     others = df[~df["variable"].isin(COUNT_VARIABLES)]
     parts = [summed]
     if not others.empty:  # groupby.apply on an empty frame returns a DataFrame, not a Series

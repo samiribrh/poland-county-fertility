@@ -1,4 +1,4 @@
--- Which variables have flagged (not normal) values, by flag (3-table JOIN + HAVING).
+-- Which variables have flagged (not normal) values, by flag (3-table JOIN + aggregation).
 SELECT var.short_name   AS variable,
        f.symbol         AS flag_symbol,
        f.description    AS flag_description,
@@ -11,5 +11,4 @@ JOIN flags        AS f   ON f.flag_id       = o.flag_id
 JOIN variables    AS var ON var.variable_id = o.variable_id
 WHERE f.policy <> 'keep'
 GROUP BY var.short_name, f.flag_id
-HAVING COUNT(*) > 0
 ORDER BY n DESC;

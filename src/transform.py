@@ -57,9 +57,10 @@ def apply_flag_policy(flag: int, value: float) -> tuple[float, str]:
         return value, "preliminary"
     elif policy == "keep_method_break":
         return value, "method_break"
-    elif policy == "territorial":
-        # The value itself is valid; the unit change is fixed in harmonise.py.
-        return value, "territorial"
+    elif policy == "missing_territorial":
+        return math.nan, "territorial"
+    elif policy == "missing_aggregate":
+        return math.nan, "aggregate_double_count"
     else:
         raise ValueError(f"FLAG_POLICY has an unknown policy name: {policy!r}")
 

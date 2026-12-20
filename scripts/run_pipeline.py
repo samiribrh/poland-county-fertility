@@ -30,7 +30,7 @@ from dotenv import load_dotenv
 from src import plots
 from src.bdl_client import BDLClient
 from src.config import (
-    DB_PATH, FIG_DIR, FLAG_POLICY, PROCESSED_DIR, RAW_DIR, ROOT, STITCHED_VARIABLES, VARIABLES,
+    DB_PATH, FIG_DIR, FLAG_POLICY, PROCESSED_DIR, RAW_DIR, ROOT, STITCHED_VARIABLES, TYPOLOGY, VARIABLES,
     WOMEN_AGE_VARIABLES, YEARS,
 )
 from src.db import connect, create_schema, load_tables, run_query
@@ -43,6 +43,7 @@ from src.transform import clean_observations, flatten, missing_report
 log = logging.getLogger("pipeline")
 
 QUALITY_KEY_VARS = ["births", "population", "women_15_19", "wage_index", "net_migration"]
+CENSUS_REBASING_YEARS = [2010, 2020]   # population re-based on census results (NSP 2011, NSP 2021)
 VARIABLE_INFO = {  # short_name -> (description, unit, theme)
     "births": ("Live births", "persons", "fertility"),
     "population": ("Population, total", "persons", "population"),
@@ -79,7 +80,8 @@ def variables_table() -> pd.DataFrame:
 
 def flags_table(client: BDLClient, used_flags: set[int]) -> pd.DataFrame:
     attrs = client.get_all_pages("attributes", {})
-    rows = {a["id"]: (a["id"], a.get("symbol", "").strip(), a.get("description", "").strip()) for a in attrs}
+    rows = {a["id"]: (a["id"], (a.get("symbol") or "").strip(), (a.get("description") or "").strip())
+            for a in attrs}
     for flag in used_flags - set(rows):           # a flag the dictionary doesn't list
         rows[flag] = (flag, "?", "not in the BDL attribute dictionary")
     df = pd.DataFrame(rows.values(), columns=["flag_id", "symbol", "description"])
@@ -121,8 +123,10 @@ def main(refresh: bool = False) -> None:
         metrics = metrics[metrics["county_id"].isin(counties["county_id"])]
         typology = classify_all(metrics)
         quality_input = obs_h.rename(columns={"value": "value_clean"})
+        mean_births = metrics.groupby("county_id")["births"].mean()
         typology["quality_grade"] = [
-            grade_data_quality(quality_input, cid, QUALITY_KEY_VARS) for cid in typology["county_id"]
+            grade_data_quality(quality_input, cid, QUALITY_KEY_VARS, mean_births.get(cid))
+            for cid in typology["county_id"]
         ]
         split_years = {int(r.split()[1].rstrip(":")) for r in merged["reason"]}
         anomalies = []
@@ -132,6 +136,12 @@ def main(refresh: bool = False) -> None:
         log.info("typology: %s", typology["type"].value_counts().to_dict())
         log.info("quality grades: %s", typology["quality_grade"].value_counts().to_dict())
         log.info("unexplained births jumps (>30%%): %s", anomalies)
+        boundary = []
+        for cid, part in metrics.groupby("county_id"):
+            for year in detect_anomalies(part.set_index("year")["women_15_49"], split_years | set(CENSUS_REBASING_YEARS),
+                                         threshold_pct=TYPOLOGY["boundary_jump_pct"]):
+                boundary.append({"county_id": cid, "year": year})
+        log.info("possible municipality transfers (women 15-49 jump >10%%): %s", boundary)
 
     with step("validation against official TFR"):
         tfr = flatten(raw["tfr"], "tfr")
@@ -174,6 +184,8 @@ def main(refresh: bool = False) -> None:
         PROCESSED_DIR.mkdir(parents=True, exist_ok=True)
         report.to_csv(PROCESSED_DIR / "missing_report.csv", index=False)
         pd.DataFrame(anomalies, columns=["county_id", "year"]).to_csv(PROCESSED_DIR / "anomalies.csv", index=False)
+        pd.DataFrame(boundary, columns=["county_id", "year"]).to_csv(PROCESSED_DIR / "boundary_candidates.csv",
+                                                                     index=False)
         log.info("database: %s (%.1f MB)", DB_PATH, DB_PATH.stat().st_size / 1e6)
 
     with step("figures"):
@@ -186,7 +198,7 @@ def main(refresh: bool = False) -> None:
             "01_gfr_distribution": plots.plot_gfr_distribution(metrics),
             "02_gfr_by_voivodeship": plots.plot_gfr_by_voivodeship(named, 2024),
             "03_city_vs_land": plots.plot_city_vs_land(named, 2024),
-            "04_national_trend": plots.plot_national_trend(totals),
+            "04_national_trend": plots.plot_national_trend(totals, CENSUS_REBASING_YEARS, "census rebasing"),
             "05_voiv_small_multiples": plots.plot_voiv_small_multiples(run_query(conn, "voiv_gfr_by_year")),
             "06_wage_vs_gfr": plots.plot_wage_vs_gfr(named, 2024),
             "07_correlation": plots.plot_correlation_heatmap(metrics, 2024),

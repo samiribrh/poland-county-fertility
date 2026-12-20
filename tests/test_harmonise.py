@@ -109,3 +109,12 @@ def test_detect_unit_that_ends_merges_into_absorbing_county():
     assert unit_map.loc[old_city, "county_id"] == LAND
     assert "merged" in unit_map.loc[old_city, "reason"] and "2003" in unit_map.loc[old_city, "reason"]
     assert unit_map.loc[OTHER, "reason"] == "unchanged"
+
+
+def test_harmonise_partial_gap_is_missing_not_too_small():
+    rows = (obs_rows(LAND, "Powiat wałbrzyski", "births", {2013: 415.0})
+            + obs_rows(CITY, "City with powiat status Wałbrzych since 2013", "births", {2013: float("nan")}))
+    unit_map = pd.DataFrame({"original_unit_id": [LAND, CITY], "county_id": [LAND, LAND],
+                             "reason": ["unchanged", "split 2013"]})
+    out = harmonise(pd.DataFrame(rows), unit_map, population=None)
+    assert out["value"].isna().all()

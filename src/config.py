@@ -51,7 +51,7 @@ WOMEN_AGE_VARIABLES: dict[str, int] = {
     "women_35_39": 47716, "women_40_44": 47698, "women_45_49": 47727,
 }
 
-# Official total fertility rate ("fertility", P2346), subregion level only; 2002-2025.
+# Official total fertility rate ("fertility", P2346), subregion level only; used 2002-2024.
 TFR_VARIABLE: int | None = 59049
 
 # Variables that are counts of people/events: when two units are merged
@@ -69,15 +69,17 @@ COUNT_VARIABLES: set[str] = {
 # missing_not_published  : not published yet             -> NaN
 # keep_preliminary       : keep, but mark as preliminary estimate
 # keep_method_break      : keep, but mark a methodological change
-# territorial            : list of units changed; handled by harmonisation
+# missing_territorial    : "-" no information due to a change of units      -> NaN
+# missing_aggregate      : value covers powiat + city together (double count) -> NaN
 FLAG_POLICY: dict[int, str] = {
     1: "keep", 0: "keep", 94: "keep", 98: "keep",
-    3: "keep", 7: "keep", 20: "keep", 21: "keep", 97: "keep",
+    3: "keep", 7: "keep", 20: "keep", 21: "keep",
     4: "missing_confidential", 14: "missing_confidential", 91: "missing_confidential",
     50: "missing_not_published",
     9: "keep_preliminary",
     11: "keep_method_break", 13: "keep_method_break", 17: "keep_method_break",
-    15: "territorial",
+    15: "missing_territorial",          # "-": no information because units changed
+    97: "missing_aggregate",            # powiat incl. its city: would double count after merging
 }
 
 # --- Deployment / map --------------------------------------------------------
@@ -93,5 +95,7 @@ TYPOLOGY: dict[str, float] = {
     "fast_decline_margin_pp": 10.0,   # pp below the national % change
     "grade_a_max_missing": 0.05,
     "grade_b_max_missing": 0.20,
-    "anomaly_jump_pct": 30.0,
+    "anomaly_jump_pct": 30.0,          # births jump: possible unnoticed border change / noise
+    "boundary_jump_pct": 10.0,         # women 15-49 jump: possible municipality transfer
+    "small_county_births": 300.0,      # fewer births a year on average -> grade at most B
 }

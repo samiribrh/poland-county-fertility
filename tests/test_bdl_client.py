@@ -91,3 +91,20 @@ def test_gives_up_after_three_retries(tmp_path):
     client.backoff_s = (0, 0, 0)
     with pytest.raises(RuntimeError):
         client.get("units", {})
+
+
+def test_quota_on_final_429_raises_quota_exceeded(tmp_path):
+    quota = FakeResponse({"errorResult": "API calls quota exceeded!"}, 429)
+    client, _ = make_client(tmp_path, [quota] * 4)
+    client.backoff_s = (0, 0, 0)
+    with pytest.raises(QuotaExceeded):
+        client.get("units", {})
+
+
+def test_non_json_response_raises_readable_error(tmp_path):
+    class Broken(FakeResponse):
+        def json(self):
+            raise ValueError("Expecting value")
+    client, _ = make_client(tmp_path, [Broken(None, 200)])
+    with pytest.raises(RuntimeError, match="not valid JSON"):
+        client.get("units", {})

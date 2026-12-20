@@ -7,4 +7,5 @@ FROM county_metrics AS m
 JOIN counties       AS c ON c.county_id = m.county_id
 WHERE m.births IS NOT NULL AND m.women_15_49 IS NOT NULL
 GROUP BY c.county_type, m.year
+HAVING COUNT(*) = (SELECT COUNT(*) FROM counties AS c2 WHERE c2.county_type = c.county_type)  -- complete years only
 ORDER BY c.county_type, m.year;

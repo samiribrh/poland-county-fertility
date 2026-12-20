@@ -8,7 +8,6 @@ works straight from the code-only submission zip.
 
 from __future__ import annotations
 
-from pathlib import Path
 
 import matplotlib
 
@@ -17,11 +16,10 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import pandas as pd
 import plotly.express as px
-import requests
 import streamlit as st
 
 from src import config, geo, plots
-from src.db import connect, load_metrics_named, load_national, run_query
+from src.db import connect, ensure_database, load_metrics_named, load_national, run_query
 from src.logic import detect_anomalies
 
 st.set_page_config(page_title="Where are Polish babies still born?", page_icon="📉", layout="wide")
@@ -47,23 +45,6 @@ TYPE_COLORS = {"city": plots.BLUE, "land": plots.ORANGE}
 
 
 # --- Data -------------------------------------------------------------------
-def ensure_database(path: Path, url: str) -> Path:
-    """Return the DB path, downloading the published database first if it is missing."""
-    path = Path(path)
-    if path.exists():
-        return path
-    if not url:
-        raise FileNotFoundError(
-            f"{path} not found. Run `python scripts/run_pipeline.py` (needs a BDL API key) "
-            "or set DB_DOWNLOAD_URL in src/config.py."
-        )
-    response = requests.get(url, timeout=120)
-    response.raise_for_status()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(response.content)
-    return path
-
-
 @st.cache_data(show_spinner="Loading data…")
 def load_data(db_path: str) -> dict[str, pd.DataFrame]:
     conn = connect(db_path)
@@ -79,10 +60,15 @@ def load_data(db_path: str) -> dict[str, pd.DataFrame]:
 
 
 @st.cache_data(show_spinner="Loading county borders…")
+def _load_borders() -> dict:
+    return geo.load_geojson(config.GEOJSON_URL, config.GEOJSON_CACHE)
+
+
 def load_borders() -> dict | None:
+    """County borders, or None if they cannot be downloaded (a failure is not cached, so it retries)."""
     try:
-        return geo.load_geojson(config.GEOJSON_URL, config.GEOJSON_CACHE)
-    except Exception:  # no network: the map tab shows a warning instead of failing
+        return _load_borders()
+    except Exception:  # noqa: BLE001 - no network: the map tab shows a warning instead of failing
         return None
 
 
@@ -107,17 +93,17 @@ def line_chart(wide: pd.DataFrame, y_title: str, colors: dict | None = None) -> 
     fig.update_layout(height=380, xaxis_title="Year", yaxis_title=y_title, legend_title_text="",
                       margin={"l": 10, "r": 10, "t": 10, "b": 10})
     fig.update_xaxes(tickformat="d")
-    st.plotly_chart(fig, use_container_width=True)
+    st.plotly_chart(fig, width="stretch")
 
 
 def table(df: pd.DataFrame, **kwargs) -> None:
     """Dataframe with readable column names and one decimal for numbers."""
     counts = {"births", "women_15_49", "population", "n"}
-    config = {c: st.column_config.NumberColumn(SHORT.get(c, c), format="%d" if c in counts else "%.1f")
-              for c in df.columns if pd.api.types.is_numeric_dtype(df[c])}
-    config.update({c: st.column_config.TextColumn(SHORT.get(c, c.replace("_", " ").capitalize()))
-                   for c in df.columns if c not in config})
-    st.dataframe(df, column_config=config, use_container_width=True, **kwargs)
+    columns = {c: st.column_config.NumberColumn(SHORT.get(c, c), format="%d" if c in counts else "%.1f")
+               for c in df.columns if pd.api.types.is_numeric_dtype(df[c])}
+    columns.update({c: st.column_config.TextColumn(SHORT.get(c, c.replace("_", " ").capitalize()))
+                    for c in df.columns if c not in columns})
+    st.dataframe(df, column_config=columns, width="stretch", **kwargs)
 
 
 try:
@@ -128,7 +114,8 @@ except Exception as exc:  # noqa: BLE001 - shown to the user
 
 data = load_data(str(db_path))
 metrics, national = data["metrics"], data["national"]
-years = sorted(metrics["year"].unique())
+years = sorted(national["year"].unique())          # only years where every county has data
+metrics = metrics[metrics["year"].isin(years)]
 
 # --- Sidebar filters --------------------------------------------------------
 st.sidebar.header("Filters")
@@ -141,7 +128,7 @@ county_types = st.sidebar.multiselect("County type (empty = all)", ["city", "lan
 typologies = st.sidebar.multiselect("County typology (empty = all)",
                                     sorted(metrics["type"].dropna().unique()), key="typology")
 metric = st.sidebar.selectbox("Metric for map and rankings", list(METRICS), format_func=METRICS.get, key="metric")
-st.sidebar.caption("Data: GUS Bank Danych Lokalnych. County types use 2014–2024 changes.")
+st.sidebar.caption("Data: GUS Bank Danych Lokalnych. County types compare 2013–15 with 2022–24.")
 
 filtered = metrics
 if voivs:
@@ -191,8 +178,11 @@ with tabs[0]:
         with chart:
             show(plots.plot_gfr_distribution(filtered, years=(base_year, year)) if year != base_year
                  else plots.plot_gfr_distribution(filtered))
-        note.markdown("**How to read it.** Each bar is a share of counties. The whole distribution moved "
-                      "left: almost no county in 2024 reaches the 2014 median.")
+        g0 = filtered.loc[filtered["year"] == base_year, "gfr"].median()
+        share = (in_year["gfr"] >= g0).mean() * 100
+        note.markdown(f"**How to read it.** Distribution of county GFR in {base_year} and {year} "
+                      f"(density). The {base_year} county median was **{g0:.1f}**; in {year}, "
+                      f"**{share:.0f}%** of the selected counties reach it.")
 
 # --- Map --------------------------------------------------------------------
 with tabs[1]:
@@ -202,17 +192,15 @@ with tabs[1]:
     else:
         values = geo.values_by_teryt(in_year[["county_id", metric]].rename(columns={metric: "value"}),
                                      data["unit_map"])
-        geojson, unmatched = geo.attach_values(borders, values)
-        frame = pd.DataFrame([{"teryt": f["properties"]["terc"], "county": f["properties"].get("name", ""),
-                               "value": f["properties"]["value"]} for f in geojson["features"]])
-        fig = px.choropleth(frame, geojson=geojson, locations="teryt", featureidkey="properties.terc",
-                            color="value", hover_name="county", color_continuous_scale="Blues",
-                            labels={"value": METRICS[metric]})
-        fig.update_geos(fitbounds="locations", visible=False)
-        fig.update_layout(height=650, margin={"l": 0, "r": 0, "t": 10, "b": 0})
-        st.plotly_chart(fig, use_container_width=True)
-        st.caption(f"{METRICS[metric]}, {year}. Grey = no data or excluded by the filters "
-                   f"({len(unmatched)} counties). Borders: jusuff/PolandGeoJson (public domain).")
+        fig = geo.choropleth_figure(borders, values, SHORT[metric])
+        if fig is None:
+            st.info(f"No county data for {METRICS[metric]} in {year} (this series starts later).")
+        else:
+            st.plotly_chart(fig, width="stretch")
+            n_values = values["value"].notna().sum()
+            st.caption(f"{METRICS[metric]}, {year}. Grey = no data or not in the current filter "
+                       f"({len(borders['features']) - n_values} of {len(borders['features'])} polygons). "
+                       "Borders: jusuff/PolandGeoJson (public domain).")
 
 # --- Trends -----------------------------------------------------------------
 with tabs[2]:
@@ -245,7 +233,7 @@ with tabs[4]:
     one = metrics[metrics["label"] == county].sort_values("year")
     info = one.iloc[-1]
     st.markdown(f"**Voivodeship:** {info['voivodeship']} &nbsp;·&nbsp; "
-                f"**County type (2014–2024):** {info['type'] if pd.notna(info['type']) else '–'} &nbsp;·&nbsp; "
+                f"**County type (2013–15 vs 2022–24):** {info['type'] if pd.notna(info['type']) else '–'} &nbsp;·&nbsp; "
                 f"**Data quality grade:** {info['quality_grade'] if pd.notna(info['quality_grade']) else '–'}")
     voiv_all = metrics[metrics["voivodeship"] == info["voivodeship"]]
     compare = pd.DataFrame({
@@ -273,13 +261,22 @@ with tabs[5]:
     st.subheader("Coverage: share of counties with a value")
     coverage = metrics[list(METRICS)].notna().groupby(metrics["year"]).mean()
     coverage.index = coverage.index.astype(str)
-    st.dataframe(coverage, use_container_width=True,
+    st.dataframe(coverage, width="stretch",
                  column_config={c: st.column_config.NumberColumn(SHORT[c], format="%.2f") for c in METRICS})
     st.subheader("Unexplained jumps in births (>30% year on year)")
     jumps = [{"county": label, "year": str(y)} for label, part in metrics.groupby("label")
              for y in detect_anomalies(part.set_index("year")["births"], set())]
     st.dataframe(pd.DataFrame(jumps, columns=["county", "year"]), hide_index=True)
     st.caption("Small counties: small-number noise, kept as published (not corrected).")
+    st.subheader("Possible municipality transfers (women 15–49 jump >10%)")
+    split_years = {int(r.split()[1].rstrip(":")) for r in data["unit_map"]["reason"] if r != "unchanged"}
+    known = split_years | {2010, 2020}          # whole-county changes + census-based population rebasing
+    transfers = [{"county": label, "year": str(y)} for label, part in metrics.groupby("label")
+                 for y in detect_anomalies(part.set_index("year")["women_15_49"], known,
+                                           threshold_pct=config.TYPOLOGY["boundary_jump_pct"])]
+    st.dataframe(pd.DataFrame(transfers, columns=["county", "year"]), hide_index=True)
+    st.caption("Part of a county moved to its neighbour (e.g. Zielona Góra 2015). Rates are little affected, "
+               "but counts before and after compare different territories.")
     val = data["validation"]
     latest = val[val["year"] == val["year"].max()]
     if len(latest) > 2:

@@ -48,7 +48,6 @@ def test_flag_policy_cases(caplog):
     assert _same(apply_flag_policy(50, nan), (nan, "not_published"))
     assert _same(apply_flag_policy(9, 2.0), (2.0, "preliminary"))
     assert _same(apply_flag_policy(11, 2.0), (2.0, "method_break"))
-    assert _same(apply_flag_policy(15, 2.0), (2.0, "territorial"))
     with caplog.at_level(logging.WARNING):
         assert _same(apply_flag_policy(999, 2.0), (nan, "unknown_flag"))
     assert "999" in caplog.text
@@ -86,3 +85,8 @@ def test_missing_report_counts():
     assert len(report) == 1
     row = report.iloc[0]
     assert (row["variable"], row["year"], row["reason"], row["n"]) == ("wage_index", 2010, "confidential", 2)
+
+
+def test_territorial_and_aggregate_flags_become_missing():
+    assert _same(apply_flag_policy(15, 2.0), (float("nan"), "territorial"))
+    assert _same(apply_flag_policy(97, 2.0), (float("nan"), "aggregate_double_count"))

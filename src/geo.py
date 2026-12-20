@@ -59,3 +59,30 @@ def attach_values(geojson: dict, values: pd.DataFrame, key: str = "teryt") -> tu
         else:
             feature["properties"]["value"] = float(value)
     return out, unmatched
+
+
+def choropleth_figure(geojson: dict, values: pd.DataFrame, label: str):
+    """Two-layer county map: every polygon grey underneath, counties with a value coloured on top.
+
+    Returns None when no county has a value (e.g. a series that starts later),
+    so the caller can show a message instead of a misleading one-colour map.
+    """
+    import plotly.graph_objects as go
+
+    numeric = values.assign(value=pd.to_numeric(values["value"], errors="coerce")).dropna(subset=["value"])
+    if numeric.empty:
+        return None
+    names = {f["properties"][KEY_PROPERTY]: f["properties"].get("name", "") for f in geojson["features"]}
+    all_codes = list(names)
+    common = {"geojson": geojson, "featureidkey": f"properties.{KEY_PROPERTY}", "marker_line_color": "white",
+              "marker_line_width": 0.4}
+    base = go.Choropleth(locations=all_codes, z=[0] * len(all_codes), showscale=False,
+                         colorscale=[[0, "#d9d9d9"], [1, "#d9d9d9"]], hoverinfo="skip", **common)
+    data = go.Choropleth(locations=list(numeric["teryt"]), z=list(numeric["value"]),
+                         text=[names.get(c, c) for c in numeric["teryt"]], colorscale="Blues",
+                         colorbar={"title": {"text": label}}, hovertemplate="%{text}<br>%{z:.1f}<extra></extra>",
+                         **common)
+    fig = go.Figure([base, data])
+    fig.update_geos(fitbounds="locations", visible=False)
+    fig.update_layout(height=700, margin={"l": 0, "r": 0, "t": 10, "b": 0})
+    return fig

@@ -60,7 +60,7 @@ def plot_gfr_distribution(metrics: pd.DataFrame, years: tuple[int, int] = (2014,
     for year, color in zip(years, (BLUE, ORANGE)):
         sns.histplot(df[df["year"] == year]["gfr"], ax=ax, color=color, stat="density",
                      kde=True, alpha=0.35, edgecolor="white", label=str(year))
-    ax.set(xlabel=LABELS["gfr"], ylabel="Share of counties (density)")
+    ax.set(xlabel=LABELS["gfr"], ylabel="Density")
     ax.set_title(f"County fertility distribution, {years[0]} vs {years[1]}")
     ax.legend(title="Year", frameon=False)
     return fig
@@ -94,8 +94,12 @@ def plot_city_vs_land(metrics_named: pd.DataFrame, year: int) -> Figure:
     return fig
 
 
-def plot_national_trend(national: pd.DataFrame, break_years: list[int] | None = None) -> Figure:
-    """Two panels (never a dual axis): national births and national GFR over time."""
+def plot_national_trend(national: pd.DataFrame, break_years: list[int] | None = None,
+                        break_label: str = "method change") -> Figure:
+    """Two panels (never a dual axis): national births and national GFR over time.
+
+    ``break_years`` get a dashed line and ``break_label`` (e.g. census-based population rebasing).
+    """
     _style()
     fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(8, 6), sharex=True)
     ax1.plot(national["year"], national["births"] / 1000, color=BLUE, marker="o", markersize=4)
@@ -105,9 +109,10 @@ def plot_national_trend(national: pd.DataFrame, break_years: list[int] | None = 
     for year in break_years or []:
         for ax in (ax1, ax2):
             ax.axvline(year, color=NEUTRAL, linestyle="--", linewidth=1)
-        ax1.annotate("method change", (year, ax1.get_ylim()[1]), fontsize=8, color=INK_2,
+        ax1.annotate(break_label, (year, ax1.get_ylim()[1]), fontsize=8, color=INK_2,
                      ha="left", va="top", xytext=(3, -3), textcoords="offset points")
-    fig.suptitle("Poland: births and fertility, 2002–2024", fontweight="bold")
+    first, last = int(national["year"].min()), int(national["year"].max())
+    fig.suptitle(f"Poland: births and fertility, {first}–{last}", fontweight="bold")
     fig.tight_layout()
     return fig
 
@@ -125,7 +130,9 @@ def plot_voiv_small_multiples(voiv_by_year: pd.DataFrame) -> Figure:
         ax.plot(part["year"], part["gfr"], color=BLUE)
         ax.set_title(name, fontsize=9)
     grid.set_axis_labels("", "GFR")
-    grid.figure.suptitle("Fertility trend by voivodeship, 2002–2024 (grey = average)", fontweight="bold")
+    first, last = int(df["year"].min()), int(df["year"].max())
+    grid.figure.suptitle(f"Fertility trend by voivodeship, {first}–{last} (grey = mean of voivodeships)",
+                         fontweight="bold")
     grid.figure.tight_layout()
     return grid.figure
 

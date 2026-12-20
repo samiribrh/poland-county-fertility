@@ -51,6 +51,15 @@ class BDLClient:
         key = endpoint + json.dumps(params, sort_keys=True, default=str)
         return self.cache_dir / f"{hashlib.sha1(key.encode()).hexdigest()}.json"
 
+    @staticmethod
+    def _error_text(response) -> str:
+        """Best-effort error message from a failed response (JSON body or plain text)."""
+        try:
+            body = response.json()
+            return str(body.get("errorResult", body)) if isinstance(body, dict) else str(body)
+        except ValueError:
+            return str(getattr(response, "text", ""))
+
     def _headers(self) -> dict:
         return {"X-ClientId": self.api_key} if self.api_key else {}
 
@@ -70,13 +79,18 @@ class BDLClient:
             response = self.session.get(url, params=params, headers=self._headers(), timeout=60)
             if response.status_code in RETRY_STATUS:
                 if attempt == len(self.backoff_s):
+                    if "quota" in self._error_text(response).lower():
+                        raise QuotaExceeded(self._error_text(response))
                     break
                 wait = self.backoff_s[attempt]
                 log.warning("HTTP %s from %s, retrying in %ss", response.status_code, endpoint, wait)
                 time.sleep(wait)
                 continue
 
-            payload = response.json()
+            try:
+                payload = response.json()
+            except ValueError as exc:
+                raise RuntimeError(f"BDL API answer for {endpoint} is not valid JSON") from exc
             error = payload.get("errorResult") if isinstance(payload, dict) else None
             if error:
                 if "quota" in str(error).lower():

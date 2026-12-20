@@ -19,8 +19,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 ALLOWED_EXT: set[str] = {".py", ".ipynb", ".sql", ".md", ".txt", ".example"}
-EXCLUDED_DIRS: set[str] = {"data", "figures", "docs", ".venv", ".git", "__pycache__",
-                           ".pytest_cache", ".ipynb_checkpoints", ".superpowers"}
+EXCLUDED_DIRS: set[str] = {"data", "figures", "docs", "__pycache__"}  # plus every hidden folder (.git, .venv, ...)
 
 
 def _ascii(text: str) -> str:
@@ -45,7 +44,7 @@ def build_zip(root: Path, out: Path, allowed_ext: set[str]) -> list[str]:
         if not path.is_file() or path == out:
             continue
         rel = path.relative_to(root)
-        if any(part in EXCLUDED_DIRS for part in rel.parts[:-1]):
+        if any(part in EXCLUDED_DIRS or part.startswith(".") for part in rel.parts[:-1]):
             continue
         if path.name == ".env" or path.suffix not in allowed_ext:
             continue

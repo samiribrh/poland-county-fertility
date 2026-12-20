@@ -57,7 +57,7 @@ jupyter nbconvert --to notebook --execute notebooks/eda.ipynb   # or open it in 
 # 4. dashboard
 streamlit run app.py
 
-# tests (75, no network)
+# tests (no network)
 pytest -q
 ```
 
@@ -77,14 +77,14 @@ pytest -q
 | `src/transform.py` | JSON → tidy table; **quality-flag policy** (keep / missing-with-reason / mark); missing-data report |
 | `src/harmonise.py` | Unit hierarchy (county → subregion → voivodeship); **detection and merging of territorial changes** |
 | `src/metrics.py` | GFR, crude birth rate, nursery places, change 2014→2024, subregion GFR, validation vs official TFR |
-| `src/logic.py` | **Business rules:** county typology, data-quality grade A/B/C, anomaly detection |
+| `src/logic.py` | **Business rules:** county typology (pooled 3-year windows), data-quality grade A/B/C, anomaly and border-change detection |
 | `src/db.py` | SQLite: schema, loading, named queries, the views used by notebook and app |
 | `src/plots.py` | The 8 Seaborn/Matplotlib figures |
 | `src/geo.py` | County borders for the map, joined by TERYT code |
 | `sql/schema.sql` | 9 tables with primary/foreign keys and CHECK constraints |
 | `sql/queries/*.sql` | 8 named analytical queries (JOINs, CTEs, window functions, aggregations) |
 | `notebooks/eda.ipynb` | EDA narrative: data quality, harmonisation, distributions, categories, trends, relationships, typology, validation, findings, limitations |
-| `tests/` | 75 pytest tests (no network): flags, harmonisation, metrics, rules, SQL, plots, app, zip |
+| `tests/` | pytest suite (no network): flags, harmonisation, metrics, rules, SQL, plots, app, zip |
 
 ## 5. Requirement → code map
 
@@ -94,7 +94,7 @@ pytest -q
 | **Data wrangling** (pandas/NumPy), missing values, types | `src/transform.py` (`flatten`: types, leading-zero IDs; `apply_flag_policy`: 20+ GUS flags → keep / NaN-with-reason; `missing_report`); `src/harmonise.py` (`detect_splits`, `harmonise`: sums counts, population-weighted rates); `src/extract.py::extract_stitched` (two GUS series joined); `src/metrics.py` (`sum(min_count=…)` so missing ≠ 0) |
 | **EDA** | `notebooks/eda.ipynb` §1–§10 (coverage, distributions, categories, trends, correlations) |
 | **Custom logic**: modular functions, if/else, loops, business rules | `src/logic.py` (`classify_county`: ordered if/elif rules; `grade_data_quality`: nested loops; `detect_anomalies`); `src/transform.py::apply_flag_policy` (if/elif chain); `src/harmonise.py::_find_partner` |
-| **SQL**: SQLite, multi-table JOINs, aggregations | `sql/schema.sql` (9 tables, FKs); `sql/queries/`: `top_bottom_counties` (3-table JOIN, `ROW_NUMBER`, `UNION ALL`), `voiv_gfr_by_year` (JOIN + `GROUP BY`, weighted), `city_vs_land_trend`, `change_2014_2024_ranked` (3 CTEs + `RANK() OVER (PARTITION BY …)`), `wage_quintiles_gfr` (`NTILE`), `missing_data_report` (3-table JOIN + `HAVING`), `typology_by_voiv`, `tfr_validation` (CTE + JOIN); executed from Python by `src/db.py::run_query` |
+| **SQL**: SQLite, multi-table JOINs, aggregations | `sql/schema.sql` (9 tables, FKs); `sql/queries/`: `top_bottom_counties` (3-table JOIN, `ROW_NUMBER`, `UNION ALL`), `voiv_gfr_by_year` (JOIN + `GROUP BY` + `HAVING` with a correlated subquery: complete years only), `city_vs_land_trend` (same), `change_2014_2024_ranked` (3 CTEs + `RANK() OVER (PARTITION BY …)`), `wage_quintiles_gfr` (`NTILE`), `missing_data_report` (3-table JOIN + aggregation), `typology_by_voiv`, `tfr_validation` (CTE + JOIN); executed from Python by `src/db.py::run_query` |
 | **5–10 Seaborn/Matplotlib plots** (distributions, categorical, trends) | `src/plots.py`, 8 figures: distribution (histogram+KDE), by voivodeship (box), city vs land (violin), national trend, voivodeship small multiples, wage vs GFR (scatter + fit), correlation heatmap, TFR validation |
 | **Streamlit dashboard**: user filters, dynamic charts | `app.py` (5 sidebar filters + per-tab selectors; every chart and table recomputed from the filtered data; interactive county map) |
 | Deployment on Streamlit Community Cloud | link at the top of this file |
@@ -123,33 +123,36 @@ erDiagram
     official_tfr { TEXT subregion_id  INTEGER year  REAL tfr }
 ```
 
-`observations` keeps every value **as GUS published it** (per original unit, with its flag). `county_metrics` holds the cleaned, harmonised analysis panel.
+`observations` keeps every value per **original** GUS unit with its quality flag (the value after the flag policy, i.e. `NULL` where GUS marks it confidential). The stitched nursery series is stored under its current id (1649860). `county_metrics` holds the cleaned, harmonised analysis panel.
 
 ## 7. Key data decisions
 
-- **Quality flags** (`config.FLAG_POLICY`): confidential / not-yet-published values become `NaN` with a reason, never 0; preliminary and method-break values are kept and marked; an unknown flag is treated as missing and logged.
-- **Territorial harmonisation:** Wałbrzych was a city county until 2002, part of Powiat wałbrzyski in 2003–2012, and a city county again from 2013. Both city units are merged into the land county for all years, so there are no fake ×3 / −⅔ trend breaks. Detection is automatic (`detect_splits`). Counts are summed; rates and indices use a population-weighted mean.
+- **Quality flags** (`config.FLAG_POLICY`): confidential, not-yet-published, "no information due to territorial change" and powiat+city aggregate values become `NaN` with a reason, never 0; preliminary and method-break values are kept and marked; an unknown flag is treated as missing and logged. When merging units, a total with any missing part is missing.
+- **Territorial harmonisation:** Wałbrzych was a city county until 2002, part of Powiat wałbrzyski in 2003–2012, and a city county again from 2013. Both city units are merged into the land county for all years, so this change causes no fake ×3 / −⅔ trend break (smaller municipality transfers: see Limitations). Detection is automatic (`detect_splits`). Counts are summed; rates and indices use a population-weighted mean.
 - **Rates of groups are never averages of rates:** voivodeship, national and subregion GFR = total births / total women.
 - **Validation:** our GFR aggregated to the 73 subregions vs the official GUS TFR gives Spearman ρ = 0.79 (2024).
-- **Typology thresholds are relative to the median county.** With the national wage index of 100, only 28 of 380 counties count as above average, because a few big cities pull the average up.
+- **Typology thresholds are relative to the median county.** With the national wage index of 100, only 28 of 379 counties count as above average, because a few big cities pull the average up. GFR is **pooled over 3-year windows** (2013–15 vs 2022–24), so a small county is not typed by one noisy year.
+- **Complete years only:** voivodeship and national totals (`HAVING COUNT(*) = number of counties`) use only years in which every county has data, so a partly published year cannot look like a drop.
 - **Duplicated names:** 10 county names exist twice (e.g. Powiat bielski in Podlaskie and Śląskie), so the app identifies counties as "name (voivodeship)".
 
 ## 8. Key findings
 
 1. National GFR fell from **44.3 (2017) to 29.5 (2024)**, −33%; births from ~402k to ~252k.
 2. The **rural fertility advantage disappeared**: land counties 39.0 vs cities 28.5 in 2002, parity (29.6 vs 29.3) in 2024.
-3. Counties **converged at a low level**: the SD of county GFR fell from 6.3 (2002) to 4.4 (2024).
-4. County **wage levels show no association** with fertility in 2024 (r ≈ −0.02).
-5. Counties with **more new housing** (r ≈ +0.30) and **net in-migration** (r ≈ +0.21) have higher fertility. These are typically growing suburban counties.
+3. **Convergence, then divergence:** relative differences between counties narrowed in 2002–2014 (coefficient of variation 0.165 → 0.104) and widened again by 2024 (0.152).
+4. **No simple cross-county wage association** with GFR in 2024 (r ≈ −0.02). This is not evidence that income is irrelevant for individuals.
+5. Counties with **more new housing** (r ≈ +0.30; +0.35 controlling for urbanisation) and **net in-migration** (r ≈ +0.21) have higher GFR. These are typically growing suburban counties, partly an age-structure effect.
 
 ## 9. Limitations
 
 - **Ecological data:** county-level associations do not describe individual behaviour.
-- **Confounding:** urbanisation, age structure and migration are intertwined (nursery availability is *negatively* correlated with GFR only because nurseries are concentrated in cities). Nothing here is causal.
+- **Confounding:** urbanisation, age structure and migration are intertwined. Nursery availability is correlated with GFR at r ≈ −0.18, but ≈ 0 once urbanisation is controlled for. Nothing here is causal.
 - **GFR** does not adjust for the age structure within 15–49. Rank agreement with the official TFR is high but not perfect (big-city subregions differ most).
-- **Series breaks:** nursery data stitched from two GUS series (definition change 2022); unemployment exists from 2011, urbanisation from 2010.
+- **Series breaks:** nursery data stitched from two GUS series (definition change 2022); unemployment exists from 2011, urbanisation from 2010. Population (the GFR denominator) is **re-based on census results in 2010 and 2020**; long comparisons cross at least one rebasing (marked on the trend plot).
+- **Border changes:** whole-county splits (Wałbrzych) are harmonised. **Municipality transfers** are flagged, not harmonised: Zielona Góra 2015 (detected: women 15–49 jump >10%), plus smaller ones such as Opole 2017 and repeated Rzeszów annexations.
 - **Registration:** births are counted by the mother's registered residence, and emigration is under-recorded.
-- **Small numbers:** small counties are noisy year to year (flagged in the Data quality tab: Powiat wschowski 2004, Powiat leski 2024).
+- **Small numbers:** small counties are noisy year to year (flagged in the Data quality tab: Powiat wschowski 2004, Powiat leski 2024); counties under 300 births a year get quality grade B.
+- **Time window:** 2002–2024; the period is one setting (`YEARS` in `src/config.py`).
 
 ## 10. Running the dashboard
 

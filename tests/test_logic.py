@@ -45,10 +45,10 @@ def test_classify_all_uses_national_change():
             "women_15_49": [1000.0, 1000.0, 1000.0, 1000.0],
         }
     )
-    out = classify_all(metrics).set_index("county_id")
+    out = classify_all(metrics, start=range(2014, 2015), end=range(2024, 2025)).set_index("county_id")
     # national GFR: 90/2000 → 63/2000 = −30%; A is −50% < −40% → fast decline
     assert out.loc["A", "type"] == "Fast decline"
-    assert out.loc["A", "period"] == "2014-2024"
+    assert out.loc["A", "period"] == "2014-2014 vs 2024-2024"
     assert out.loc["B", "type"] == "Resilient"
 
 
@@ -102,3 +102,28 @@ def test_detect_anomalies():
 def test_detect_anomalies_skips_nan():
     series = pd.Series([100.0, NAN, 100.0], index=[2002, 2003, 2004])
     assert detect_anomalies(series, set()) == []
+
+
+def test_classify_all_uses_pooled_three_year_windows():
+    # county A: one bad final year only; pooled 2022-24 is close to pooled 2013-15 → not "Fast decline"
+    rows = []
+    for cid, series in {"A": {2013: 40, 2014: 40, 2015: 40, 2022: 40, 2023: 40, 2024: 16},
+                        "B": {2013: 40, 2014: 40, 2015: 40, 2022: 32, 2023: 32, 2024: 32}}.items():
+        for year, births in series.items():
+            rows.append({"county_id": cid, "year": year, "births": float(births), "women_15_49": 1000.0,
+                         "gfr": births, "wage_index": 100.0})
+    out = classify_all(pd.DataFrame(rows)).set_index("county_id")
+    assert out.loc["A", "period"] == "2013-2015 vs 2022-2024"
+    assert out.loc["A", "type"] != "Fast decline"
+
+
+def test_grade_small_county_capped_at_b():
+    df = _obs(0.0)
+    assert grade_data_quality(df, "A", ["births", "wage_index"], mean_births=150.0) == "B"
+    assert grade_data_quality(df, "A", ["births", "wage_index"], mean_births=900.0) == "A"
+
+
+def test_detect_anomalies_custom_threshold():
+    series = pd.Series([100.0, 115.0, 116.0], index=[2002, 2003, 2004])
+    assert detect_anomalies(series, set()) == []
+    assert detect_anomalies(series, set(), threshold_pct=10.0) == [2003]

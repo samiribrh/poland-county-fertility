@@ -58,3 +58,11 @@ def test_zip_name_strips_polish_letters_and_spaces():
 def test_zip_name_rejects_non_numeric_student_number():
     with pytest.raises(ValueError):
         zip_name("Kowalski", "Jan", "12a")
+
+
+def test_hidden_tool_directories_are_excluded(tmp_path):
+    (tmp_path / ".tooling").mkdir()
+    (tmp_path / ".tooling" / "notes.md").write_text("x")
+    (tmp_path / "app.py").write_text("x")
+    names = build_zip(tmp_path, tmp_path / "o.zip", ALLOWED_EXT)
+    assert names == ["app.py"]

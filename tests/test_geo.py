@@ -51,3 +51,21 @@ def test_load_geojson_uses_cache(tmp_path, monkeypatch):
 
     monkeypatch.setattr("src.geo.requests.get", no_network)
     assert load_geojson("http://example.invalid", cache)["features"][0]["properties"]["terc"] == "0201"
+
+
+def test_choropleth_draws_every_county_grey_underneath():
+    from src.geo import choropleth_figure
+
+    values = pd.DataFrame({"teryt": ["1201"], "value": [30.0]})
+    fig = choropleth_figure(tiny_geojson(["1201", "9999"]), values, "GFR")
+    base, data = fig.data
+    assert sorted(base.locations) == ["1201", "9999"]        # grey layer covers all polygons
+    assert list(data.locations) == ["1201"]                  # coloured layer only where values exist
+    assert base.showscale is False
+
+
+def test_choropleth_returns_none_when_no_values():
+    from src.geo import choropleth_figure
+
+    values = pd.DataFrame({"teryt": ["1201"], "value": [float("nan")]})
+    assert choropleth_figure(tiny_geojson(["1201"]), values, "GFR") is None
