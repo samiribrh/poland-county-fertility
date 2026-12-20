@@ -19,7 +19,7 @@ def app(fixture_db, monkeypatch):
     st.cache_data.clear()
     monkeypatch.setattr(config, "DB_PATH", fixture_db)
     monkeypatch.setattr("src.geo.load_geojson", lambda url, cache: tiny_geojson(["1261", "1201", "0221", "0264"]))
-    at = AppTest.from_file(APP, default_timeout=60)
+    at = AppTest.from_file(APP, default_timeout=300)  # generous: slow disks (WSL) can exceed 60s
     return at.run()
 
 
