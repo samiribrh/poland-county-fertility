@@ -68,3 +68,23 @@ def test_every_query_runs(fixture_db):
     for f in files:
         df = run_query(conn, f.stem, QUERY_PARAMS.get(f.stem))
         assert isinstance(df, pd.DataFrame) and not df.empty, f.stem
+
+
+def test_load_metrics_named_joins_names_and_types(fixture_db):
+    from src.db import load_metrics_named
+
+    df = load_metrics_named(connect(fixture_db))
+    assert len(df) == 8                      # 4 counties x 2 years
+    assert {"name", "voivodeship", "county_type", "type", "quality_grade", "teryt", "gfr"} <= set(df.columns)
+    row = df[(df["name"] == "Powiat bocheński") & (df["year"] == 2024)].iloc[0]
+    assert row["voivodeship"] == "Małopolskie" and row["type"] == "Resilient"
+
+
+def test_load_national_is_weighted(fixture_db):
+    from src.db import load_national
+
+    df = load_national(connect(fixture_db)).set_index("year")
+    births = 8000 + 900 + 600 + 7500
+    women = 200000 + 20000 + 20000 + 150000
+    assert df.loc[2024, "births"] == births
+    assert df.loc[2024, "gfr"] == pytest.approx(births / women * 1000)

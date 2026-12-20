@@ -43,3 +43,37 @@ def run_query(conn: sqlite3.Connection, name: str, params: dict | None = None) -
     """Run sql/queries/<name>.sql with named parameters (e.g. ``:year``) → DataFrame."""
     sql = (SQL_DIR / "queries" / f"{name}.sql").read_text(encoding="utf-8")
     return pd.read_sql_query(sql, conn, params=params or {})
+
+
+# --- Ready-made views used by the notebook and the Streamlit app -------------
+METRICS_NAMED_SQL = """
+SELECT m.*, c.name, c.county_type, c.teryt, c.subregion_id,
+       v.name AS voivodeship, t.type, t.quality_grade
+FROM county_metrics AS m
+JOIN counties       AS c ON c.county_id = m.county_id
+JOIN voivodeships   AS v ON v.voiv_id   = c.voiv_id
+LEFT JOIN county_typology AS t ON t.county_id = m.county_id
+ORDER BY c.name, m.year
+"""
+
+NATIONAL_SQL = """
+SELECT year,
+       SUM(births)                                AS births,
+       SUM(women_15_49)                           AS women_15_49,
+       1000.0 * SUM(births) / SUM(women_15_49)    AS gfr,
+       1000.0 * SUM(births) / SUM(population)     AS crude_birth_rate
+FROM county_metrics
+WHERE births IS NOT NULL AND women_15_49 IS NOT NULL
+GROUP BY year
+ORDER BY year
+"""
+
+
+def load_metrics_named(conn: sqlite3.Connection) -> pd.DataFrame:
+    """County metrics with county name, type, voivodeship and typology (one row per county-year)."""
+    return pd.read_sql_query(METRICS_NAMED_SQL, conn)
+
+
+def load_national(conn: sqlite3.Connection) -> pd.DataFrame:
+    """National totals per year; GFR from summed births and women (never an average of rates)."""
+    return pd.read_sql_query(NATIONAL_SQL, conn)

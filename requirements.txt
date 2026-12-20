@@ -7,3 +7,5 @@ plotly>=5.20,<7
 requests>=2.31,<3
 python-dotenv>=1.0,<2
 pytest>=8,<9
+ipykernel>=6.29,<8
+nbconvert>=7.16,<8
