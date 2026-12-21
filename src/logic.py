@@ -48,7 +48,7 @@ def classify_county(
     2. change > margin worse than the country   → "Faster decline"
     3–6. wage above/below the MEDIAN county × fertility above/below the median county.
     The wage threshold is the median county, not the national average (index 100),
-    which a few big cities pull up: only 28 of 379 counties exceed 100.
+    which a few big cities pull up: only 29 of 379 counties exceed 100 (2025).
     The wage index is workplace-based (wages paid by firms located in the county).
     """
     inputs = [level, level_median, wage_index, wage_median, pct_change, national_pct_change]
