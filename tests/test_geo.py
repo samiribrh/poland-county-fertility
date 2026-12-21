@@ -94,3 +94,35 @@ def test_choropleth_diverging_scale_centred_on_given_value():
     values = pd.DataFrame({"teryt": ["1201", "1202"], "value": [0.8, 1.3]})
     fig = choropleth_figure(tiny_geojson(["1201", "1202"]), values, "SFR", diverging=True, centre=1.0)
     assert fig.data[1].zmid == 1.0
+
+
+def squares(codes_and_x):
+    """Unit squares side by side: [(terc, x0), ...]."""
+    return {"type": "FeatureCollection", "features": [
+        {"type": "Feature", "properties": {"terc": c, "name": c},
+         "geometry": {"type": "Polygon", "coordinates": [[[x, 0], [x + 1, 0], [x + 1, 1], [x, 1], [x, 0]]]}}
+        for c, x in codes_and_x]}
+
+
+def test_region_outlines_drop_edges_inside_a_voivodeship():
+    from src.geo import region_outlines
+
+    same = region_outlines(squares([("1201", 0), ("1202", 1)]))      # both in voivodeship 12
+    edges = {tuple(sorted(e)) for e in same}
+    assert ((1, 0), (1, 1)) not in edges                            # shared edge is internal
+    assert len(edges) == 6                                          # outer boundary of the 2×1 block
+
+
+def test_region_outlines_keep_edges_between_voivodeships():
+    from src.geo import region_outlines
+
+    edges = {tuple(sorted(e)) for e in region_outlines(squares([("1201", 0), ("1401", 1)]))}
+    assert ((1, 0), (1, 1)) in edges
+
+
+def test_choropleth_draws_voivodeship_outlines():
+    from src.geo import choropleth_figure
+
+    values = pd.DataFrame({"teryt": ["1201"], "value": [1.0]})
+    fig = choropleth_figure(squares([("1201", 0), ("1401", 1)]), values, "SFR", outlines=True)
+    assert fig.data[-1].type == "scattergeo" and fig.data[-1].mode == "lines"

@@ -9,6 +9,7 @@ associations, never causes.
 
 from __future__ import annotations
 
+import threading
 from pathlib import Path
 
 import matplotlib.pyplot as plt
@@ -18,6 +19,7 @@ import seaborn as sns
 from matplotlib.collections import PatchCollection
 from matplotlib.colors import LinearSegmentedColormap, TwoSlopeNorm
 from matplotlib.figure import Figure
+from matplotlib.lines import Line2D
 from matplotlib.patches import Polygon
 from matplotlib.ticker import MaxNLocator
 
@@ -26,6 +28,12 @@ INK, INK_2, GRID, NEUTRAL = "#191919", "#666666", "#e6e6e6", "#9c9c9c"
 DIVERGING = LinearSegmentedColormap.from_list("blue_grey_red", ["#ec4647", "#efefef", "#1b64be"])
 AREA_ORDER = ["Metro core", "Suburban ring", "Other city", "Periphery"]
 AREA_COLORS = {"Metro core": BLUE, "Suburban ring": ORANGE, "Other city": AQUA, "Periphery": NEUTRAL}
+# pyplot and the rcParams set by _style() are global: the dashboard draws for several sessions in
+# parallel threads, so it builds and renders each figure while holding this lock.
+LOCK = threading.Lock()
+PLURAL = {"Metro core": "metro cores", "Suburban ring": "suburban rings", "Other city": "other cities",
+          "Periphery": "the periphery"}
+BREAK_OFFSET = 0.5        # a census rebasing is a break BETWEEN two years: draw it at year − 0.5
 
 LABELS = {
     "gfr": "GFR (births per 1000 women 15–49)",
@@ -67,54 +75,83 @@ def _cv(values: pd.Series) -> float:
 
 
 # 1 ---------------------------------------------------------------------------
-def plot_distribution(metrics: pd.DataFrame, years: tuple[int, int], col: str = "sfr") -> Figure:
-    """Distribution of county fertility in two years; the title states how the spread changed."""
+def plot_distribution(metrics: pd.DataFrame, years: tuple[int, int], col: str = "sfr",
+                      break_years: tuple[int, ...] = (2010, 2020)) -> Figure:
+    """Left: distribution of county fertility in two years. Right: coefficient of variation every year.
+
+    The title states how the spread changed between the two years; census rebasing years are marked.
+    """
     _style()
-    df = metrics[metrics["year"].isin(years)].dropna(subset=[col])
-    cvs = {year: _cv(df.loc[df["year"] == year, col]) for year in years}
-    fig, ax = plt.subplots(figsize=(8, 4.5))
+    df = metrics.dropna(subset=[col])
+    cv_by_year = df.groupby("year")[col].agg(_cv)
+    first, last = years
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12, 4.4), gridspec_kw={"width_ratios": [3, 2]})
+    both = df[df["year"].isin(years)][col]
+    bins = np.histogram_bin_edges(both, bins=25)                 # same bins for both years
     for year, color in zip(years, (BLUE, ORANGE)):
-        sns.histplot(df[df["year"] == year][col], ax=ax, color=color, stat="density", kde=True, alpha=0.35,
-                     edgecolor="white", label=f"{year}  (CV {cvs[year]:.2f})")
+        sns.histplot(df[df["year"] == year][col], ax=ax1, color=color, stat="density", kde=True, alpha=0.35,
+                     bins=bins, kde_kws={"cut": 0}, edgecolor="white", label=f"{year}  (CV {cv_by_year[year]:.2f})")
     if col == "sfr":
-        ax.axvline(1.0, color=INK_2, linewidth=0.8)
-    verb = "drifted apart" if cvs[years[1]] > cvs[years[0]] else "converged"
-    ax.set(xlabel=LABELS.get(col, col), ylabel="Density")
-    ax.set_title(f"Counties {verb} after {years[0]}: CV {cvs[years[0]]:.2f} → {cvs[years[1]]:.2f}")
-    ax.legend(title="Year (coefficient of variation)", frameon=False)
+        ax1.axvline(1.0, color=INK_2, linewidth=0.8)
+    ax1.set(xlabel=LABELS.get(col, col), ylabel="Density")
+    ax1.legend(title="Year (coefficient of variation)", frameon=False)
+    ax2.plot(cv_by_year.index, cv_by_year.values, color=BLUE, marker="o", markersize=3)
+    for year in [y for y in break_years if cv_by_year.index.min() <= y <= cv_by_year.index.max()]:
+        ax2.axvline(year - BREAK_OFFSET, color=NEUTRAL, linestyle="--", linewidth=1)
+    ax2.set(ylabel="Coefficient of variation", xlabel="")
+    ax2.xaxis.set_major_locator(MaxNLocator(integer=True))
+    ax2.set_title("spread between counties each year (dashed: census rebasing)", fontsize=10,
+                  fontweight="normal", color=INK_2)
+    verb = "drifted apart" if cv_by_year[last] > cv_by_year[first] else "converged"
+    fig.suptitle(f"Counties {verb} {first}–{last}: CV {cv_by_year[first]:.2f} → {cv_by_year[last]:.2f}",
+                 fontweight="bold")
+    fig.tight_layout()
     return fig
 
 
 # 2 ---------------------------------------------------------------------------
 def plot_by_voivodeship(metrics_named: pd.DataFrame, year: int, col: str = "sfr") -> Figure:
-    """Box plot per voivodeship (sorted by median), Poland = 1 marked, two highest and lowest counties named."""
+    """Box plot of counties per voivodeship (boxes = counties) with the voivodeship as a whole (◆, pooled).
+
+    Sorted by the pooled value, which weights counties by their births; Poland = 1 marked;
+    the two highest and two lowest counties are named.
+    """
     _style()
     df = metrics_named[metrics_named["year"] == year].dropna(subset=[col])
-    order = list(df.groupby("voivodeship")[col].median().sort_values(ascending=False).index)
-    fig, ax = plt.subplots(figsize=(9, 6.5))
+    if col == "sfr" and {"births", "expected_births"} <= set(df.columns):
+        sums = df.groupby("voivodeship")[["births", "expected_births"]].sum()
+        whole = sums["births"] / sums["expected_births"]
+    else:
+        whole = df.groupby("voivodeship")[col].median()
+    order = list(whole.sort_values(ascending=False).index)
+    fig, ax = plt.subplots(figsize=(9.5, 6.8))
     sns.boxplot(data=df, y="voivodeship", x=col, order=order, ax=ax, color=BLUE, width=0.6, fliersize=3,
-                boxprops={"alpha": 0.6})
+                boxprops={"alpha": 0.45})
+    ax.scatter(whole[order], range(len(order)), marker="D", color=ORANGE, s=40, zorder=5,
+               label="voivodeship as a whole")
     if col == "sfr":
         ax.axvline(1.0, color=INK_2, linewidth=1, linestyle="--")
     extremes = pd.concat([df.nlargest(2, col), df.nsmallest(2, col)])
     for _, row in extremes.iterrows():
-        ax.annotate(row["name"].replace("City with powiat status ", ""), (row[col], order.index(row["voivodeship"])),
-                    xytext=(4, 6), textcoords="offset points", fontsize=8, color=INK_2)
-    top, bottom = ", ".join(order[:3]), ", ".join(order[-3:])
+        ax.annotate(row["name"].replace("City with powiat status ", "").replace("Powiat ", ""),
+                    (row[col], order.index(row["voivodeship"])), xytext=(0, 9), textcoords="offset points",
+                    fontsize=8, color=INK_2, ha="center")
     ax.set(xlabel=LABELS.get(col, col), ylabel="")
-    ax.set_title(f"Fertility relative to Poland by voivodeship, {year}\nby median county — highest: {top} · "
-                 f"lowest: {bottom}",
-                 fontsize=11)
+    ax.legend(frameon=False, loc="lower right", fontsize=9)
+    ax.set_title(f"Fertility relative to Poland by voivodeship, {year}: highest {order[0]} "
+                 f"({whole[order[0]]:.2f}), lowest {order[-1]} ({whole[order[-1]]:.2f})\n"
+                 "boxes = counties, ◆ = voivodeship as a whole (sorted)", fontsize=11)
+    ax.margins(y=0.04)
     return fig
 
 
 # 3 ---------------------------------------------------------------------------
 def plot_area_type_trends(areas: pd.DataFrame, break_years: list[int] | None = None,
                           total_births: pd.Series | None = None) -> Figure:
-    """Two panels: each area type's share of Poland's births, and its SFR over time.
+    """Two panels: each area type's share of births, and its SFR over time; both titles state a message.
 
-    ``total_births`` (Poland's births by year) keeps the share relative to Poland when
-    ``areas`` covers only a filtered selection of counties.
+    ``total_births`` (e.g. Poland's births by year) sets the denominator of the shares;
+    by default the shares are of the area types shown.
     """
     _style()
     births = areas.pivot(index="year", columns="area_type", values="births")
@@ -122,27 +159,53 @@ def plot_area_type_trends(areas: pd.DataFrame, break_years: list[int] | None = N
     share = births.div(denominator, axis=0) * 100
     sfr = areas.pivot(index="year", columns="area_type", values="sfr")
     present = [a for a in AREA_ORDER if a in births.columns]
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12, 4.6))
+    first, last = int(share.index.min()), int(share.index.max())
+    breaks = [y for y in (break_years or []) if first < y <= last]
+    since = min(y for y in sfr.index if y >= breaks[-1]) if breaks else first   # rates on one census base
+    with_shares = len(present) > 1 or total_births is not None     # one type of the selection = a flat 100%
+    if with_shares:
+        fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12.5, 4.8))
+    else:
+        fig, ax2 = plt.subplots(figsize=(8, 4.8))
     for area in present:
-        ax1.plot(share.index, share[area], color=AREA_COLORS[area], label=area)
         ax2.plot(sfr.index, sfr[area], color=AREA_COLORS[area], label=area)
-    ax1.set(ylabel="Share of Poland's births (%)", xlabel="")
     ax2.set(ylabel=LABELS["sfr"], xlabel="")
     ax2.axhline(1.0, color=INK_2, linewidth=0.8)
-    for ax in (ax1, ax2):
-        ax.xaxis.set_major_locator(MaxNLocator(integer=True))
-        for year in [y for y in (break_years or []) if share.index.min() <= y <= share.index.max()]:
-            ax.axvline(year, color=NEUTRAL, linestyle="--", linewidth=1)
-    ax2.legend(frameon=False, fontsize=9)
-    metro = [a for a in ("Metro core", "Suburban ring") if a in share.columns]
-    first, last = share.index.min(), share.index.max()
-    if metro:
-        start, end = share.loc[first, metro].sum(), share.loc[last, metro].sum()
-        title = f"Metro cores + suburban rings: share of births {start:.1f}% ({first}) → {end:.1f}% ({last})"
+    ax2.xaxis.set_major_locator(MaxNLocator(integer=True))
+    for year in breaks:                           # rebasing changes the rate denominators, not birth counts
+        ax2.axvline(year - BREAK_OFFSET, color=NEUTRAL, linestyle="--", linewidth=1)
+    if breaks and "Metro core" in present:
+        ax2.annotate(f"towards {breaks[-1] - 1} big-city women are increasingly\nundercounted, so metro-core "
+                     "SFR is too high", (breaks[-1] - 0.9, ax2.get_ylim()[0]), xytext=(0, 6),
+                     textcoords="offset points", fontsize=8, color=INK_2, ha="right", va="bottom")
+    if len(present) > 1:
+        top = sfr.loc[last, present].idxmax()
+        panel = f"{last}: highest in {PLURAL[top]} ({sfr.loc[last, top]:.2f})"
+        if "Periphery" in present:
+            panel += (f"; periphery {sfr.loc[since, 'Periphery']:.2f} ({since}) → "
+                      f"{sfr.loc[last, 'Periphery']:.2f}")
     else:
-        title = f"Births and fertility by area type, {first}–{last}"
+        panel = (f"{present[0]}: fertility relative to Poland {sfr.loc[since, present[0]]:.2f} ({since}) → "
+                 f"{sfr.loc[last, present[0]]:.2f} ({last})")
+    ax2.set_title(panel, fontsize=10)
+    scope = "of Poland's births" if total_births is not None else "of births shown"
+    title = f"Fertility by area type, {first}–{last}"
+    if with_shares:
+        metro = [a for a in ("Metro core", "Suburban ring") if a in present]
+        if len(metro) == 2:
+            combined = share[metro].sum(axis=1)
+            ax1.plot(combined.index, combined.values, color=INK, linestyle="--", linewidth=1.5,
+                     label="Metro core + suburban ring")
+            title = (f"Metro cores + suburban rings: share {scope} {combined[first]:.1f}% ({first}) → "
+                     f"{combined[last]:.1f}% ({last})")
+        else:
+            title = f"Births and fertility by area type, {first}–{last}"
+        for area in present:
+            ax1.plot(share.index, share[area], color=AREA_COLORS[area], label=area)
+        ax1.set(ylabel=f"Share {scope} (%)", xlabel="")
+        ax1.xaxis.set_major_locator(MaxNLocator(integer=True))
+        ax1.legend(frameon=False, fontsize=9, loc="upper center", bbox_to_anchor=(0.5, -0.08), ncol=3)
     fig.suptitle(title, fontweight="bold")
-    ax2.set_title("dashed line = census rebasing 2020", fontsize=9, fontweight="normal", color=INK_2)
     fig.tight_layout()
     return fig
 
@@ -153,8 +216,8 @@ def plot_national_trend(national: pd.DataFrame, break_years: list[int] | None = 
                         rate_col: str = "tfr", rate_label: str = "TFR (children per woman)") -> Figure:
     """Two panels (never a dual axis): national births and the fertility rate; the title states the fall.
 
-    ``break_years`` get a dashed grey line with ``break_label``; ``events`` ({year: label})
-    get a dotted orange line with a label (timing markers only).
+    ``break_years`` (census rebasing) are marked on the RATE panel — birth counts are not rebased;
+    ``events`` ({year: label}) get a dotted orange line with a label (timing markers only).
     """
     _style()
     fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(8, 6), sharex=True)
@@ -164,11 +227,13 @@ def plot_national_trend(national: pd.DataFrame, break_years: list[int] | None = 
     ax2.set(ylabel=rate_label, xlabel="Year")
     ax2.xaxis.set_major_locator(MaxNLocator(integer=True))
     first, last = int(national["year"].min()), int(national["year"].max())
-    for year in [y for y in (break_years or []) if first <= y <= last]:
-        ax1.axvline(year, color=NEUTRAL, linestyle="--", linewidth=1)
-        ax1.annotate(break_label, (year, ax1.get_ylim()[1]), fontsize=8, color=INK_2,
-                     ha="left", va="top", xytext=(3, -3), textcoords="offset points")
     low, high = ax2.get_ylim()
+    breaks = [y for y in (break_years or []) if first <= y <= last]
+    for year in breaks:
+        ax2.axvline(year - BREAK_OFFSET, color=NEUTRAL, linestyle="--", linewidth=1)
+    if breaks:                                  # one legend entry instead of labels that collide
+        ax2.legend(handles=[Line2D([], [], color=NEUTRAL, linestyle="--", label=break_label)],
+                   frameon=False, fontsize=8, loc="upper left")
     rates = national.set_index("year")[rate_col]
     for year, label in (events or {}).items():
         if first <= year <= last:
@@ -178,11 +243,12 @@ def plot_national_trend(national: pd.DataFrame, break_years: list[int] | None = 
                          ha="right", va="top" if at_top else "bottom", xytext=(-2, -3 if at_top else 3),
                          textcoords="offset points")
     by_year = national.set_index("year")
-    peak = int(by_year[rate_col].idxmax())
+    peak = int(rates.idxmax())
     if peak < last:
         change = (by_year.loc[last, "births"] / by_year.loc[peak, "births"] - 1) * 100
-        title = (f"Births {change:+.0f}% and {rate_label.split(' ')[0]} {by_year.loc[peak, rate_col]:.2f} → "
-                 f"{by_year.loc[last, rate_col]:.2f} since {peak}")
+        sign = "−" if change < 0 else "+"
+        title = (f"Births {sign}{abs(change):.0f}% and {rate_label.split(' ')[0]} {rates[peak]:.2f} → "
+                 f"{rates[last]:.2f} since {peak}")
     else:
         title = f"Poland: births and fertility, {first}–{last}"
     fig.suptitle(title, fontweight="bold")
@@ -192,7 +258,7 @@ def plot_national_trend(national: pd.DataFrame, break_years: list[int] | None = 
 
 # 5 ---------------------------------------------------------------------------
 def plot_voiv_small_multiples(voiv_by_year: pd.DataFrame, break_year: int | None = 2020) -> Figure:
-    """One small panel per voivodeship: SFR relative to Poland (grey line = 1)."""
+    """One small panel per voivodeship: SFR relative to Poland (grey line = 1); the title names the movers."""
     _style()
     df = voiv_by_year.dropna(subset=["sfr"])
     first, last = int(df["year"].min()), int(df["year"].max())
@@ -203,15 +269,29 @@ def plot_voiv_small_multiples(voiv_by_year: pd.DataFrame, break_year: int | None
         part = df[df["voivodeship"] == name]
         ax.plot([first, last], [1.0, 1.0], color=NEUTRAL, linewidth=1)
         if break_year and first < break_year <= last:
-            ax.axvline(break_year, color=NEUTRAL, linestyle="--", linewidth=0.8)
+            ax.axvline(break_year - BREAK_OFFSET, color=NEUTRAL, linestyle="--", linewidth=0.8)
         ax.plot(part["year"], part["sfr"], color=BLUE)
         ax.set_title(name, fontsize=9)
         ax.xaxis.set_major_locator(MaxNLocator(integer=True, nbins=4))
     grid.set_axis_labels("", "SFR")
-    latest = df[df["year"] == last].set_index("voivodeship")["sfr"].sort_values()
-    grid.figure.suptitle(f"Fertility relative to Poland (= 1) by voivodeship, {first}–{last}: "
-                         f"highest {latest.index[-1]} ({latest.iloc[-1]:.2f}), lowest {latest.index[0]} "
-                         f"({latest.iloc[0]:.2f})", fontweight="bold", fontsize=11)
+    wide = df.pivot(index="year", columns="voivodeship", values="sfr")
+    if len(order) == 1:
+        title = (f"{order[0]}: fertility relative to Poland {wide.loc[first, order[0]]:.2f} ({first}) → "
+                 f"{wide.loc[last, order[0]]:.2f} ({last})")
+    else:
+        change = (wide.loc[last] - wide.loc[first]).sort_values()
+        if change.abs().max() < 0.03:
+            title = f"Relative to Poland, the voivodeships barely moved since {first} (all within ±0.03)"
+        else:
+            title = (f"Relative to Poland {first}→{last}: largest fall {change.index[0]} "
+                     f"({wide.loc[first, change.index[0]]:.2f} → {wide.loc[last, change.index[0]]:.2f}), largest rise "
+                     f"{change.index[-1]} ({wide.loc[first, change.index[-1]]:.2f} → "
+                     f"{wide.loc[last, change.index[-1]]:.2f})")
+            base = min((y for y in wide.index if y >= break_year), default=last) if break_year else last
+            if first < base < last:
+                recent = (wide.loc[last] - wide.loc[base]).abs().max()
+                title += f";\nsince the {base} census base every voivodeship moved by at most {recent:.2f}"
+    grid.figure.suptitle(title, fontweight="bold", fontsize=11)
     grid.figure.tight_layout()
     return grid.figure
 
@@ -219,44 +299,76 @@ def plot_voiv_small_multiples(voiv_by_year: pd.DataFrame, break_year: int | None
 # 6 ---------------------------------------------------------------------------
 def plot_relationship(metrics_named: pd.DataFrame, year: int, x: str = "dwellings_per_1000",
                       y: str = "sfr") -> Figure:
-    """Scatter of one explanatory variable vs fertility, coloured by area type, with a linear fit."""
+    """Scatter of one explanatory variable vs fertility, coloured by area type, with a linear fit.
+
+    The title gives r overall and the range of r within the area types (does it hold inside each group?).
+    """
     _style()
     df = metrics_named[metrics_named["year"] == year].dropna(subset=[x, y])
-    fig, ax = plt.subplots(figsize=(8, 5))
+    fig, ax = plt.subplots(figsize=(8.5, 5.2))
+    within = {}
     for area in AREA_ORDER:
         part = df[df["area_type"] == area]
         if not part.empty:
             ax.scatter(part[x], part[y], s=26, color=AREA_COLORS[area], alpha=0.8, edgecolor="white",
                        linewidth=0.6, label=area)
+        if len(part) >= 10:            # rank correlation: two extreme counties cannot drive it
+            within[area] = part[[x, y]].corr(method="spearman").iloc[0, 1]
     r = df[[x, y]].corr().iloc[0, 1] if len(df) >= 3 else float("nan")
     if len(df) >= 3:
         slope, intercept = np.polyfit(df[x], df[y], 1)
         xs = np.linspace(df[x].min(), df[x].max(), 50)
         ax.plot(xs, intercept + slope * xs, color=INK, linewidth=1.5, label="linear fit")
+        residual = (df[y] - (intercept + slope * df[x])).abs()
+        for _, row in df.loc[residual.nlargest(2).index].iterrows():      # name the two biggest outliers
+            ax.annotate(row["name"].replace("City with powiat status ", "").replace("Powiat ", ""),
+                        (row[x], row[y]), xytext=(4, 4), textcoords="offset points", fontsize=8, color=INK_2)
     ax.set(xlabel=LABELS.get(x, x), ylabel=LABELS.get(y, y))
     name = LABELS.get(x, x).split(" (")[0]
-    ax.set_title(f"{name} and fertility across counties, {year} (r = {r:.2f}, n = {len(df)})")
+    inside = ""
+    if len(within) > 1:
+        values = list(within.values())
+        if min(values) < -0.1 < 0.1 < max(values):
+            inside = "; the sign differs between area types"
+        else:
+            inside = f"; rank correlation within area types {min(values):.2f} to {max(values):.2f}"
+    ax.set_title(f"{name} and fertility, {year}: r = {r:.2f} (n = {len(df)}){inside}", fontsize=11)
     ax.legend(frameon=True, framealpha=0.9, fontsize=9, loc="best")
     return fig
 
 
 # 7 ---------------------------------------------------------------------------
-def plot_associations(table: pd.DataFrame, year: int) -> Figure:
-    """Dot plot: correlation of each variable with SFR, raw and after controls (columns raw, controlled)."""
+def plot_associations(table: pd.DataFrame, year: int, n: int = 379, strong: float = 0.3) -> Figure:
+    """Dot plot: correlation of each variable with SFR, raw and after controls (columns raw, controlled).
+
+    The title names every association with |r| ≥ ``strong`` after controls (the same rule as the
+    dashboard text) and the ones near zero; the grey band is the ±1.96/√n zone of "no association".
+    """
     _style()
     df = table.sort_values("controlled")
-    fig, ax = plt.subplots(figsize=(8, 0.55 * len(df) + 1.6))
+    fig, ax = plt.subplots(figsize=(8.5, 0.55 * len(df) + 1.8))
     positions = np.arange(len(df))
     for i, (low, high) in enumerate(zip(df["raw"], df["controlled"])):
         ax.plot([low, high], [i, i], color=GRID, linewidth=3, zorder=1)
-    ax.scatter(df["raw"], positions, color=NEUTRAL, s=60, zorder=2, label="raw")
-    ax.scatter(df["controlled"], positions, color=BLUE, s=60, zorder=3, label="controlled")
+    ax.scatter(df["raw"], positions, color=NEUTRAL, s=70, zorder=2, label="raw")
+    ax.scatter(df["controlled"], positions, color=BLUE, s=40, zorder=3, label="controlled")
     ax.axvline(0, color=INK_2, linewidth=0.8)
-    ax.axvspan(-0.1, 0.1, color=GRID, alpha=0.5, zorder=0)
+    band = 1.96 / np.sqrt(n)
+    ax.axvspan(-band, band, color=GRID, alpha=0.5, zorder=0)
     ax.set_yticks(positions, df.index)
-    ax.set(xlabel="Correlation with age-standardised fertility (SFR); grey band: |r| < 0.1", xlim=(-0.7, 0.7))
-    ax.set_title(f"Associations with fertility, {year}: raw vs controlling for urbanisation and age structure",
-                 fontsize=11)
+    ax.set(xlabel=f"Correlation with SFR (grey band |r| < {band:.2f}: not distinguishable from 0 with n = {n})",
+           xlim=(-0.8, 0.8))
+    short = {v: v.split(" (")[0].split(" per ")[0].split(" /")[0].split(" %")[0] for v in df.index}
+    plus = [short[v] for v, r in df["controlled"].sort_values(ascending=False).items() if r >= strong]
+    minus = [short[v] for v, r in df["controlled"].sort_values().items() if r <= -strong]
+    zero = [short[v].lower() for v, r in df["controlled"].items() if abs(r) < band]
+    parts = ([" and ".join(plus) + " (+)"] if plus else []) + ([" and ".join(minus) + " (−)"] if minus else [])
+    message = ", ".join(parts) if parts else f"no association reaches |r| {strong}"
+    message = message[:1] + message[1:].lower()             # one capital: it is a sentence
+    if parts and zero:
+        message += f"; {' and '.join(zero)} ≈ 0"
+    ax.set_title(f"What goes with fertility, {year}: {message}\n(controlled for urbanisation and the share of "
+                 "women aged 25–34)", fontsize=11)
     ax.legend(frameon=False, loc="lower right")
     fig.tight_layout()
     return fig
@@ -291,14 +403,16 @@ def plot_validation(validation: pd.DataFrame) -> Figure:
 def plot_births_decomposition(decomposition: pd.DataFrame, y0: int, y1: int) -> Figure:
     """Stacked bars in percentage points: each bar adds up to the group's change in births.
 
-    The log decomposition's shares are converted to points of the % change, so the
-    size of each part is comparable between groups.
+    Rows in a fixed order (Poland, selection, area types); the title states the share of the
+    fall that is lower fertility.
     """
     _style()
     parts = [("share_women", "Change in number of women 15–49", NEUTRAL),
              ("share_age_structure", "Change in their age structure", ORANGE),
              ("share_fertility", "Change in fertility (age-adjusted)", BLUE)]
-    df = decomposition.iloc[::-1].reset_index(drop=True)
+    order = ["Poland", "Selected counties"] + AREA_ORDER
+    df = decomposition.assign(rank=decomposition["group"].map(lambda g: order.index(g) if g in order else 99))
+    df = df.sort_values("rank").iloc[::-1].reset_index(drop=True)
     labels = [f"{g}  ({c:+.0f}% births)" for g, c in zip(df["group"], df["births_change_pct"])]
     fig, ax = plt.subplots(figsize=(9, 0.6 * len(df) + 2.4))
     left_pos = pd.Series(0.0, index=df.index)
@@ -311,18 +425,26 @@ def plot_births_decomposition(decomposition: pd.DataFrame, y0: int, y1: int) -> 
         left_neg = left_neg + values.clip(upper=0)
     ax.axvline(0, color=INK_2, linewidth=0.8)
     ax.set(xlabel="Contribution to the change in births (percentage points)", ylabel="")
-    ax.set_title(f"Why births changed, {y0}–{y1}: number of women, their ages, fertility")
-    ax.legend(frameon=False, loc="upper center", bbox_to_anchor=(0.5, -0.25), ncol=3, fontsize=9)
+    falling = df[df["births_change_pct"] < 0]
+    if len(falling):
+        low, high = falling["share_fertility"].min(), falling["share_fertility"].max()
+        span = f"{low:.0f}%" if round(low) == round(high) else f"{low:.0f}–{high:.0f}%"
+        title = f"Births {y0}–{y1}: lower fertility explains {span} of the fall"
+    else:
+        title = f"Why births changed, {y0}–{y1}"
+    fig.suptitle(title, fontweight="bold", fontsize=12)
+    ax.legend(frameon=False, loc="lower center", bbox_to_anchor=(0.5, 1.0), ncol=3, fontsize=9)
     fig.tight_layout()
     return fig
 
 
 # 10 --------------------------------------------------------------------------
 def plot_county_map(geojson: dict, values: pd.DataFrame, label: str, title: str,
-                    center: float | None = None) -> Figure:
+                    center: float | None = None, limits: tuple[float, float] | None = None) -> Figure:
     """Static county map: polygons coloured by ``values`` (teryt, value); counties without a value grey.
 
-    With ``center`` (e.g. 1.0 for SFR) a red–grey–blue scale shows below/above the reference.
+    With ``center`` (e.g. 1.0 for SFR) a red–grey–blue scale shows below/above the reference;
+    ``limits`` clips the scale so a few extreme counties do not wash out the rest.
     """
     _style()
     lookup = dict(zip(values["teryt"], values["value"]))
@@ -335,7 +457,7 @@ def plot_county_map(geojson: dict, values: pd.DataFrame, label: str, title: str,
             patches.append(Polygon(np.array(polygon[0]), closed=True))
             colours.append(np.nan if value is None or pd.isna(value) else value)
     colours = np.array(colours, dtype=float)
-    vmin, vmax = np.nanmin(colours), np.nanmax(colours)
+    vmin, vmax = limits if limits else (np.nanmin(colours), np.nanmax(colours))
     if center is not None:
         spread = max(center - vmin, vmax - center)
         norm, cmap = TwoSlopeNorm(center, center - spread, center + spread), DIVERGING
@@ -350,7 +472,8 @@ def plot_county_map(geojson: dict, values: pd.DataFrame, label: str, title: str,
     ax.autoscale_view()
     ax.set_aspect(1.6)                      # degrees of longitude are shorter than latitude in Poland
     ax.axis("off")
-    fig.colorbar(collection, ax=ax, orientation="horizontal", fraction=0.04, pad=0.02, label=label)
+    extend = "both" if limits else "neither"
+    fig.colorbar(collection, ax=ax, orientation="horizontal", fraction=0.04, pad=0.02, label=label, extend=extend)
     ax.set_title(title, fontsize=11)
     return fig
 

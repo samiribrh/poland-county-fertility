@@ -1,5 +1,6 @@
 -- Top and bottom :n counties by age-standardised fertility (SFR) in :year, with voivodeship,
--- area type and births (3-table JOIN). Births show which extremes rest on small numbers.
+-- area type and births (3-table JOIN). Only counties with at least :min_births births, so the
+-- extremes are not small-number noise.
 WITH ranked AS (
     SELECT c.name  AS county_name,
            v.name  AS voivodeship,
@@ -12,7 +13,7 @@ WITH ranked AS (
     FROM county_metrics AS m
     JOIN counties       AS c ON c.county_id = m.county_id
     JOIN voivodeships   AS v ON v.voiv_id   = c.voiv_id
-    WHERE m.year = :year AND m.sfr IS NOT NULL
+    WHERE m.year = :year AND m.sfr IS NOT NULL AND m.births >= :min_births
 )
 SELECT 'top' AS group_label, county_name, voivodeship, area_type, CAST(births AS INTEGER) AS births,
        ROUND(sfr, 3) AS sfr, ROUND(gfr, 1) AS gfr

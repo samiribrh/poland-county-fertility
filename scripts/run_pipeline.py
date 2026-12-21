@@ -254,13 +254,16 @@ def main(refresh: bool = False) -> None:
             map_values = values_by_teryt(final[["county_id", "sfr"]].rename(columns={"sfr": "value"}),
                                          unit_map.rename(columns={"original_unit_id": "original_unit_id"}))
             figs = {
-                "01_sfr_distribution": plots.plot_distribution(named, (2014, LAST_YEAR)),
+                "01_sfr_distribution": plots.plot_distribution(named, (2020, LAST_YEAR)),
                 "02_sfr_by_voivodeship": plots.plot_by_voivodeship(named, LAST_YEAR),
                 "03_area_types": plots.plot_area_type_trends(run_query(conn, "area_type_trend"),
-                                                             list(CENSUS_REBASING_YEARS[-1:])),
+                                                             list(CENSUS_REBASING_YEARS[-1:]),
+                                                             national.set_index("year")["births"]),
                 "04_national_trend": plots.plot_national_trend(
-                    national, list(CENSUS_REBASING_YEARS), "census rebasing", POLICY_EVENTS),
-                "05_voiv_relative_to_poland": plots.plot_voiv_small_multiples(run_query(conn, "voiv_gfr_by_year")),
+                    national.assign(tfr=national["official_tfr"].fillna(national["tfr"])),
+                    list(CENSUS_REBASING_YEARS), "census rebasing", POLICY_EVENTS,
+                    rate_label="TFR (children per woman, GUS)"),
+                "05_voiv_relative_to_poland": plots.plot_voiv_small_multiples(run_query(conn, "voiv_rates_by_year")),
                 "06_dwellings_vs_sfr": plots.plot_relationship(named, LAST_YEAR, x="dwellings_per_1000"),
                 "07_associations": plots.plot_associations(associations, LAST_YEAR),
                 "08_validation": plots.plot_validation(validation),
@@ -268,8 +271,9 @@ def main(refresh: bool = False) -> None:
                                                                            LAST_YEAR),
                 "10_sfr_map": plots.plot_county_map(
                     borders, map_values, "Age-standardised fertility (SFR, Poland = 1)",
-                    f"Fertility relative to Poland, {LAST_YEAR}: high around Warsaw–Siedlce, Poznań, southern "
-                    "Małopolska and Kashubia;\nlow in the west, the north and the far south-east", center=1.0),
+                    f"Fertility relative to Poland, {LAST_YEAR}: high east of Warsaw, around Poznań, in southern "
+                    "Małopolska and Kashubia;\nlow along the western border and in the south-west, the north and "
+                    "the far south-east", center=1.0, limits=(0.7, 1.3)),
             }
             plots.save_all(figs, FIG_DIR)
             last = national.set_index("year").loc[LAST_YEAR]

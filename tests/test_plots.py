@@ -55,7 +55,7 @@ def areas():
     for k, area in enumerate(AREAS):
         for y in range(2002, 2026):
             rows.append({"area_type": area, "year": y, "births": [50, 30, 40, 200][k] * 1000 * (1 + 0.01 * k * (y - 2002)),
-                         "sfr": [0.9, 1.1, 0.95, 1.0][k]})
+                         "sfr": [0.9, 1.1, 0.95, 1.0][k] + (0.002 * (y - 2002) if area == "Suburban ring" else 0)})
     return pd.DataFrame(rows)
 
 
@@ -136,9 +136,10 @@ def test_save_all_writes_png(tmp_path, all_figures):
 
 def test_distribution_title_states_the_spread_change(metrics_named):
     fig = plots.plot_distribution(metrics_named, (2014, 2025))
-    title = fig.axes[0].get_title()
+    title = fig._suptitle.get_text()
     assert "drifted apart" in title and "CV" in title
     assert fig.axes[0].get_ylabel() == "Density"
+    assert len(fig.axes) == 2 and fig.axes[1].lines                    # CV over time
 
 
 def test_by_voivodeship_marks_poland_and_names_extremes(metrics_named):
@@ -146,13 +147,20 @@ def test_by_voivodeship_marks_poland_and_names_extremes(metrics_named):
     ax = fig.axes[0]
     assert any(len(line.get_xdata()) and line.get_xdata()[0] == 1.0 for line in ax.lines)   # Poland = 1
     labels = [t.get_text() for t in ax.texts]
-    assert len(labels) == 4 and all(text.startswith("Powiat") for text in labels)
+    assert len(labels) == 4 and all(text for text in labels)
 
 
 def test_area_type_trends_title_states_metropolitan_share(areas):
     fig = plots.plot_area_type_trends(areas, break_years=[2020])
     assert "share of births" in fig._suptitle.get_text()
     assert len(fig.axes) == 2
+    assert "suburban ring" in fig.axes[1].get_title().lower()    # SFR panel names the highest type
+    assert fig.axes[0].get_legend() is not None
+
+
+def test_area_type_trends_title_for_one_area(areas):
+    fig = plots.plot_area_type_trends(areas[areas["area_type"] == "Periphery"])
+    assert "Metro" not in fig._suptitle.get_text()
 
 
 def test_national_trend_title_states_change_since_peak(national):
@@ -164,12 +172,26 @@ def test_national_trend_marks_breaks_and_events(national):
     fig = plots.plot_national_trend(national, break_years=[2010, 2020], break_label="census rebasing",
                                     events={2016: "500+", 2020: "COVID-19"})
     texts = [t.get_text() for ax in fig.axes for t in ax.texts]
-    assert texts.count("census rebasing") == 2 and "500+" in texts and "COVID-19" in texts
+    assert "500+" in texts and "COVID-19" in texts
+    assert len([l for l in fig.axes[1].lines if l.get_linestyle() == "--"]) == 2
 
 
 def test_trend_uses_integer_year_ticks(national):
     fig = plots.plot_national_trend(national[national["year"].between(2020, 2021)])
     assert all(float(t).is_integer() for t in fig.axes[1].get_xticks() if 2019 <= t <= 2022)
+
+
+def test_small_multiples_title_names_movers(voiv_by_year):
+    trending = voiv_by_year.assign(sfr=voiv_by_year["sfr"] + (voiv_by_year["year"] - 2002) * 0.004
+                                   * voiv_by_year["voivodeship"].map({"Małopolskie": -1, "Mazowieckie": 1, "Śląskie": 0}))
+    title = plots.plot_voiv_small_multiples(trending)._suptitle.get_text()
+    assert "largest fall Małopolskie" in title and "largest rise Mazowieckie" in title
+
+
+def test_small_multiples_single_voivodeship_title(voiv_by_year):
+    one = voiv_by_year[voiv_by_year["voivodeship"] == "Śląskie"]
+    title = plots.plot_voiv_small_multiples(one)._suptitle.get_text()
+    assert title.startswith("Śląskie") and "lowest" not in title
 
 
 def test_small_multiples_relative_to_poland(voiv_by_year):
@@ -186,7 +208,7 @@ def test_relationship_uses_sfr_and_area_colours(metrics_named):
     assert "age-standardised" in ax.get_ylabel().lower()
     legend = [t.get_text() for t in ax.get_legend().get_texts()]
     assert set(AREAS) <= set(legend)
-    assert "r = " in ax.get_title()
+    assert "r = " in ax.get_title() and "within area types" in ax.get_title()
 
 
 def test_relationship_drops_nan_rows(metrics_named):
@@ -236,7 +258,7 @@ def test_polish_sort_puts_s_words_before_s_acute():
 def test_area_type_share_can_use_poland_total(areas):
     total = areas.groupby("year")["births"].sum() * 2          # the selection is half of Poland
     fig = plots.plot_area_type_trends(areas, total_births=total)
-    shares = [line.get_ydata()[0] for line in fig.axes[0].lines]
+    shares = [line.get_ydata()[0] for line in fig.axes[0].lines if line.get_linestyle() == "-"]
     assert sum(shares) == pytest.approx(50.0)
 
 
@@ -248,3 +270,86 @@ def test_event_labels_avoid_the_line(national):
     value = float(national.set_index("year").loc[2024, "tfr"])
     # the label sits at the axis end farther away from the data point
     assert abs(label.xy[1] - value) >= (high - low) / 2 - 1e-9
+
+
+
+def test_national_trend_census_lines_on_rate_panel(national):
+    fig = plots.plot_national_trend(national, break_years=[2010, 2020], break_label="census rebasing")
+    assert fig.axes[0].get_legend() is None
+    assert [t.get_text() for t in fig.axes[1].get_legend().get_texts()] == ["census rebasing"]
+    assert "−" in fig._suptitle.get_text()                    # proper minus sign
+
+
+def test_by_voivodeship_sorted_by_pooled_value():
+    rows = []
+    for v, births in (("A", 10.0), ("B", 30.0)):
+        for i in range(5):
+            # A: county medians high but tiny counties; B: big county pulls pooled value up
+            rows.append({"voivodeship": v, "name": f"Powiat {v}{i}", "year": 2025, "sfr": 1.2 if v == "A" else 0.9,
+                         "births": births * (10 if (v == "B" and i == 0) else 1), "expected_births": births})
+    df = pd.DataFrame(rows)
+    df.loc[(df["voivodeship"] == "B") & (df["name"] == "Powiat B0"), "sfr"] = 2.0
+    ax = plots.plot_by_voivodeship(df, 2025).axes[0]
+    order = [t.get_text() for t in ax.get_yticklabels()]
+    assert order[0] == "B"                                     # pooled B = 390/150 = 2.6 > A = 1.0
+
+
+def test_decomposition_title_states_fertility_share(decomposition):
+    title = plots.plot_births_decomposition(decomposition, 2020, 2025)._suptitle.get_text()
+    assert "lower fertility" in title.lower() and "%" in title
+
+
+def test_associations_title_names_strongest(correlations):
+    title = plots.plot_associations(correlations, 2025).axes[0].get_title()
+    assert "New dwellings (+)" in title and "unemployment (−)" in title
+
+
+def test_map_colour_limits(geojson):
+    values = pd.DataFrame({"teryt": ["1201", "1202"], "value": [0.4, 1.2]})
+    fig = plots.plot_county_map(geojson, values, "SFR", "Map", center=1.0, limits=(0.7, 1.3))
+    norm = fig.axes[0].collections[0].norm
+    assert (norm.vmin, norm.vmax) == (0.7, 1.3)
+
+
+def test_associations_title_uses_threshold_and_names_all_strong(correlations):
+    weak = correlations.assign(raw=0.05, controlled=[0.12] + [0.02] * (len(correlations) - 1))
+    assert "no association reaches" in plots.plot_associations(weak, 2010).axes[0].get_title()
+
+
+def test_associations_band_follows_n(correlations):
+    ax = plots.plot_associations(correlations, 2025, n=29).axes[0]
+    assert "n = 29" in ax.get_xlabel() and "0.36" in ax.get_xlabel()
+
+
+def test_area_type_trends_one_area_draws_only_fertility(areas):
+    fig = plots.plot_area_type_trends(areas[areas["area_type"] == "Periphery"], break_years=[2020])
+    assert len(fig.axes) == 1 and "highest" not in fig.axes[0].get_title()
+
+
+def test_area_type_titles_use_plural_and_break_year(areas):
+    fig = plots.plot_area_type_trends(areas, break_years=[2010])
+    title = fig.axes[1].get_title()
+    assert "citys" not in title and "peripherys" not in title and "(2010)" in title
+
+
+def test_break_lines_sit_between_years(national):
+    fig = plots.plot_national_trend(national, break_years=[2020])
+    dashed = [l for l in fig.axes[1].lines if l.get_linestyle() == "--"]
+    assert dashed[0].get_xdata()[0] == 2019.5
+
+
+def test_small_multiples_trivial_change_says_so(voiv_by_year):
+    flat = voiv_by_year.assign(sfr=1.0)
+    title = plots.plot_voiv_small_multiples(flat)._suptitle.get_text()
+    assert "barely moved" in title
+
+
+def test_relationship_labels_outliers(metrics_named):
+    ax = plots.plot_relationship(metrics_named, 2025).axes[0]
+    assert len(ax.texts) >= 1
+
+
+def test_distribution_uses_common_bins(metrics_named):
+    ax = plots.plot_distribution(metrics_named, (2014, 2025)).axes[0]
+    widths = {round(p.get_width(), 9) for p in ax.patches if p.get_width() > 0}
+    assert len(widths) == 1

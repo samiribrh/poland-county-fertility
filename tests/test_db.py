@@ -9,7 +9,7 @@ from src.config import SQL_DIR
 from src.db import connect, create_schema, run_query
 
 QUERY_PARAMS = {
-    "top_bottom_counties": {"year": 2024, "n": 2},
+    "top_bottom_counties": {"year": 2024, "n": 2, "min_births": 0},
     "wage_quintiles_gfr": {"year": 2024},
     "change_ranked": {"y0": 2014, "y1": 2024},
 }
@@ -29,7 +29,7 @@ def test_fk_enforced(fixture_db):
 
 
 def test_top_bottom_has_voivodeship_name(fixture_db):
-    df = run_query(connect(fixture_db), "top_bottom_counties", {"year": 2024, "n": 2})
+    df = run_query(connect(fixture_db), "top_bottom_counties", {"year": 2024, "n": 2, "min_births": 0})
     assert {"county_name", "voivodeship", "gfr", "sfr", "births", "area_type", "group_label"} <= set(df.columns)
     top = df[df["group_label"] == "top"].sort_values("gfr", ascending=False)
     assert top.iloc[0]["county_name"] == "City with powiat status Wrocław"   # gfr 50
@@ -38,7 +38,7 @@ def test_top_bottom_has_voivodeship_name(fixture_db):
 
 
 def test_voiv_gfr_is_weighted(fixture_db):
-    df = run_query(connect(fixture_db), "voiv_gfr_by_year")
+    df = run_query(connect(fixture_db), "voiv_rates_by_year")
     row = df[(df["voivodeship"] == "Małopolskie") & (df["year"] == 2024)].iloc[0]
     assert row["gfr"] == pytest.approx((8000 + 900) / (200000 + 20000) * 1000)
 
@@ -127,7 +127,7 @@ def test_voiv_gfr_skips_incomplete_years(fixture_db):
     conn = connect(fixture_db)
     conn.execute("UPDATE county_metrics SET births = NULL WHERE county_id = '011212001000' AND year = 2014")
     conn.commit()
-    df = run_query(conn, "voiv_gfr_by_year")
+    df = run_query(conn, "voiv_rates_by_year")
     assert not ((df["voivodeship"] == "Małopolskie") & (df["year"] == 2014)).any()
     assert ((df["voivodeship"] == "Małopolskie") & (df["year"] == 2024)).any()
 
@@ -188,6 +188,28 @@ def test_national_has_official_tfr_next_to_own_estimate(fixture_db):
 
 
 def test_voiv_by_year_has_pooled_sfr(fixture_db):
-    df = run_query(connect(fixture_db), "voiv_gfr_by_year")
+    df = run_query(connect(fixture_db), "voiv_rates_by_year")
     row = df[(df["voivodeship"] == "Małopolskie") & (df["year"] == 2024)].iloc[0]
     assert row["sfr"] == pytest.approx((8000 + 900) / ((200000 + 20000) * 0.04))
+
+
+
+def test_top_bottom_excludes_small_counties(fixture_db):
+    df = run_query(connect(fixture_db), "top_bottom_counties", {"year": 2024, "n": 2, "min_births": 1000})
+    assert set(df["county_name"]) == {"City with powiat status Kraków", "City with powiat status Wrocław"}
+
+
+def test_change_ranked_pools_three_year_windows(fixture_db):
+    # add 2023 inside the end window (2022–24) with 3× the births and the same expected births:
+    # pooled end SFR = (3b + b) / (e + e) = 2 × the 2024 value, not 3× (mean of rates) nor 1×
+    import sqlite3
+    conn = sqlite3.connect(fixture_db)
+    single = dict(conn.execute("SELECT county_id, births / expected_births FROM county_metrics WHERE year = 2024"))
+    conn.execute("""INSERT INTO county_metrics (county_id, year, births, women_15_49, expected_births, gfr, sfr)
+                    SELECT county_id, 2023, births * 3, women_15_49, expected_births, gfr, sfr * 3
+                    FROM county_metrics WHERE year = 2024""")
+    conn.commit()
+    names = dict(conn.execute("SELECT name, county_id FROM counties"))
+    df = run_query(connect(fixture_db), "change_ranked", {"y0": 2014, "y1": 2024})
+    for name, sfr_end in zip(df["county_name"], df["sfr_end"]):
+        assert sfr_end == pytest.approx(2 * single[names[name]], abs=1e-3)
