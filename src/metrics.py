@@ -10,6 +10,8 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
+from src.standardise import AGE_GROUPS, standardised_rates
+
 WOMEN_GROUPS = ["women_15_19", "women_20_24", "women_25_29", "women_30_34",
                 "women_35_39", "women_40_44", "women_45_49"]
 
@@ -17,7 +19,7 @@ WOMEN_GROUPS = ["women_15_19", "women_20_24", "women_25_29", "women_30_34",
 METRIC_COLUMNS = [
     "county_id", "year", "births", "women_15_49", "population", "gfr", "crude_birth_rate",
     "wage_index", "unemployment", "nursery_places_per_100", "dwellings_per_1000",
-    "net_migration", "urban_share",
+    "net_migration", "urban_share", "expected_births", "sfr", "tfr_std",
 ]
 
 # Explanatory variables copied straight from the harmonised data.
@@ -31,8 +33,12 @@ def gfr(births: pd.Series, women_15_49: pd.Series) -> pd.Series:
     return births / women * 1000
 
 
-def build_county_metrics(obs_h: pd.DataFrame) -> pd.DataFrame:
-    """Harmonised long data (county_id, variable, year, value) → one row per county-year."""
+def build_county_metrics(obs_h: pd.DataFrame, asfr: pd.DataFrame | None = None) -> pd.DataFrame:
+    """Harmonised long data (county_id, variable, year, value) → one row per county-year.
+
+    With ``asfr`` (national age-specific fertility rates, see src/standardise.py)
+    the age-standardised columns expected_births, sfr and tfr_std are added.
+    """
     wide = obs_h.pivot_table(
         index=["county_id", "year"], columns="variable", values="value", aggfunc="first", dropna=False
     )
@@ -48,7 +54,12 @@ def build_county_metrics(obs_h: pd.DataFrame) -> pd.DataFrame:
     from_counts = wide["nursery_places"] / children * 100
     # GUS publishes the indicator per 1000 children up to 3; prefer it when present
     wide["nursery_places_per_100"] = (wide["nursery_places_per_1000"] / 10).fillna(from_counts)
-    return wide.reset_index()[METRIC_COLUMNS]
+    wide = wide.reset_index()
+    if asfr is not None:
+        wide = standardised_rates(wide, asfr)
+    else:
+        wide[["expected_births", "sfr", "tfr_std"]] = np.nan
+    return wide[METRIC_COLUMNS]
 
 
 def change_between(metrics: pd.DataFrame, col: str, y0: int, y1: int) -> pd.DataFrame:

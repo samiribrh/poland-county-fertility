@@ -10,71 +10,99 @@ All thresholds come from config.TYPOLOGY, so the rules can be tuned in one place
 from __future__ import annotations
 
 import math
+from dataclasses import dataclass
 
 import pandas as pd
 
 from src.config import TYPOLOGY, YEARS
-from src.metrics import change_between, gfr
+
+
+@dataclass(frozen=True)
+class Window:
+    """A block of consecutive years whose values are pooled (summed) before dividing."""
+
+    first: int
+    last: int
+
+    @property
+    def years(self) -> list[int]:
+        return list(range(self.first, self.last + 1))
+
+    @property
+    def label(self) -> str:
+        """'2023–25' for a window, '2024' for a single year."""
+        return str(self.first) if self.first == self.last else f"{self.first}–{str(self.last)[-2:]}"
+
+
+# denominator column and multiplier for each pooled rate
+RATES = {"gfr": ("women_15_49", 1000.0), "sfr": ("expected_births", 1.0)}
 
 
 def classify_county(
-    gfr_value: float, gfr_median: float, wage_index: float, wage_median: float,
+    level: float, level_median: float, wage_index: float, wage_median: float,
     pct_change: float, national_pct_change: float,
 ) -> str:
     """Return the county type. Rules are checked in order; the first match wins.
 
-    "Prosperous" means wages at or above the MEDIAN county (not the national
-    average of 100, which a few big cities pull up: only ~28 of 380 counties exceed it).
+    1. any input missing                        → "Insufficient data"
+    2. change > margin worse than the country   → "Faster decline"
+    3–6. wage above/below the MEDIAN county × fertility above/below the median county.
+    The wage threshold is the median county, not the national average (index 100),
+    which a few big cities pull up: only 28 of 379 counties exceed 100.
+    The wage index is workplace-based (wages paid by firms located in the county).
     """
-    inputs = [gfr_value, gfr_median, wage_index, wage_median, pct_change, national_pct_change]
+    inputs = [level, level_median, wage_index, wage_median, pct_change, national_pct_change]
     if any(x is None or math.isnan(x) for x in inputs):
         return "Insufficient data"
     if pct_change < national_pct_change - TYPOLOGY["fast_decline_margin_pp"]:
-        return "Fast decline"
-    rich = wage_index >= wage_median
-    fertile = gfr_value >= gfr_median
-    if rich and fertile:
-        return "Prosperous & fertile"
-    elif rich and not fertile:
-        return "Prosperous, low fertility"
-    elif not rich and fertile:
-        return "Resilient"
-    else:
-        return "Struggling"
+        return "Faster decline"
+    wage_part = "Higher wage" if wage_index >= wage_median else "Lower wage"
+    fertility_part = "higher fertility" if level >= level_median else "lower fertility"
+    return f"{wage_part}, {fertility_part}"
 
 
-def pooled_window_gfr(metrics: pd.DataFrame, years: range) -> pd.Series:
-    """GFR per county over a multi-year window: sum of births / sum of women (smooths small-county noise)."""
-    window = metrics[metrics["year"].isin(list(years))]
-    sums = window.groupby("county_id")[["births", "women_15_49"]].sum(min_count=len(years))
-    return gfr(sums["births"], sums["women_15_49"])
+def pooled_rate(metrics: pd.DataFrame, window: Window, rate: str = "sfr") -> pd.Series:
+    """Rate per county over a window: Σ births / Σ denominator (smooths small-county noise).
 
-
-def classify_all(metrics: pd.DataFrame, start: range = range(2013, 2016),
-                 end: range = range(2022, 2025)) -> pd.DataFrame:
-    """Classify every county comparing two pooled 3-year windows (default 2013–15 vs 2022–24).
-
-    Pooling avoids typing a small county by one noisy year. The national change
-    is computed from national totals, not from the average of county changes.
+    rate="gfr": births per 1000 women 15–49; rate="sfr": observed / expected births.
+    A county-year counts only if both numerator and denominator are known.
     """
-    start_gfr, end_gfr = pooled_window_gfr(metrics, start), pooled_window_gfr(metrics, end)
-    totals = {}
-    for label, years in (("start", start), ("end", end)):
-        window = metrics[metrics["year"].isin(list(years))]
-        totals[label] = float(gfr(pd.Series([window["births"].sum()]), pd.Series([window["women_15_49"].sum()]))[0])
-    national_change = (totals["end"] - totals["start"]) / totals["start"] * 100
+    denominator, scale = RATES[rate]
+    data = metrics[metrics["year"].isin(window.years)].dropna(subset=["births", denominator])
+    sums = data.groupby("county_id")[["births", denominator]].sum()
+    complete = data.groupby("county_id").size() == len(window.years)
+    rates = sums["births"] / sums[denominator].where(sums[denominator] > 0) * scale
+    return rates.where(complete)
 
-    wages = metrics[metrics["year"] == end[-1]].set_index("county_id")["wage_index"]
-    gfr_median, wage_median = end_gfr.median(), wages.median()
-    period = f"{start[0]}-{start[-1]} vs {end[0]}-{end[-1]}"
+
+def national_pooled_rate(metrics: pd.DataFrame, window: Window, rate: str = "sfr") -> float:
+    """The same pooled rate for the whole country (total births / total denominator)."""
+    denominator, scale = RATES[rate]
+    data = metrics[metrics["year"].isin(window.years)].dropna(subset=["births", denominator])
+    return float(data["births"].sum() / data[denominator].sum() * scale)
+
+
+def classify_all(metrics: pd.DataFrame, start: Window = Window(2020, 2022),
+                 end: Window = Window(2023, 2025), rate: str = "sfr") -> pd.DataFrame:
+    """Classify every county by comparing two pooled windows.
+
+    Defaults: the age-standardised fertility ratio (SFR), 2020–22 vs 2023–25. Both
+    windows lie after the 2020 census rebasing, so the change is on one population base.
+    """
+    start_rate, end_rate = pooled_rate(metrics, start, rate), pooled_rate(metrics, end, rate)
+    national_start = national_pooled_rate(metrics, start, rate)
+    national_change = (national_pooled_rate(metrics, end, rate) - national_start) / national_start * 100
+
+    wages = metrics[metrics["year"] == end.last].set_index("county_id")["wage_index"]
+    level_median, wage_median = end_rate.median(), wages.median()
 
     rows = []
-    for county_id in end_gfr.index:
-        before, after = start_gfr.get(county_id, math.nan), end_gfr[county_id]
+    for county_id in end_rate.index:
+        before, after = start_rate.get(county_id, math.nan), end_rate[county_id]
         pct = (after - before) / before * 100 if before and not math.isnan(before) else math.nan
-        county_type = classify_county(after, gfr_median, wages.get(county_id, math.nan), wage_median,
+        county_type = classify_county(after, level_median, wages.get(county_id, math.nan), wage_median,
                                       pct, national_change)
-        rows.append({"county_id": county_id, "period": period, "type": county_type})
+        rows.append({"county_id": county_id, "period": f"{start.label} vs {end.label}", "type": county_type})
     return pd.DataFrame(rows, columns=["county_id", "period", "type"])
 
 

@@ -28,22 +28,26 @@ import pandas as pd
 from dotenv import load_dotenv
 
 from src import plots
+from src.areas import adjacency, area_types, rebasing_effect
 from src.bdl_client import BDLClient
 from src.config import (
-    DB_PATH, FIG_DIR, FLAG_POLICY, PROCESSED_DIR, RAW_DIR, ROOT, STITCHED_VARIABLES, TYPOLOGY, VARIABLES,
-    WOMEN_AGE_VARIABLES, YEARS,
+    CENSUS_REBASING_YEARS, DB_PATH, FIG_DIR, FLAG_POLICY, GEOJSON_CACHE, GEOJSON_URL, LAST_YEAR, METRO_CORES,
+    POLICY_EVENTS, PROCESSED_DIR, RAW_DIR, ROOT, STITCHED_VARIABLES, TYPOLOGY, VARIABLES, WOMEN_AGE_VARIABLES,
+    YEARS,
 )
-from src.db import connect, create_schema, load_tables, run_query
+from src.db import connect, create_schema, load_national, load_tables, run_query
 from src.extract import extract_all
+from src.geo import load_geojson
 from src.harmonise import build_unit_tables, detect_splits, harmonise
 from src.logic import classify_all, detect_anomalies, grade_data_quality
-from src.metrics import build_county_metrics, subregion_gfr, validate_against_tfr
+from src.metrics import build_county_metrics
+from src.standardise import AGE_GROUPS, decompose_from_tables, national_asfr
 from src.transform import clean_observations, flatten, missing_report
 
 log = logging.getLogger("pipeline")
 
 QUALITY_KEY_VARS = ["births", "population", "women_15_19", "wage_index", "net_migration"]
-CENSUS_REBASING_YEARS = [2010, 2020]   # population re-based on census results (NSP 2011, NSP 2021)
+DECOMPOSITION_START = 2017             # peak year of births before the decline
 VARIABLE_INFO = {  # short_name -> (description, unit, theme)
     "births": ("Live births", "persons", "fertility"),
     "population": ("Population, total", "persons", "population"),
@@ -54,7 +58,7 @@ VARIABLE_INFO = {  # short_name -> (description, unit, theme)
     "urban_share": ("Urbanisation rate (urban population share)", "%", "structure"),
     "nursery_places_per_1000": (
         "Places in nurseries and children's clubs per 1000 children up to 3 "
-        "(ids 745255 for 2014-2021 and 1649860 for 2022-2024, stitched)", "per 1000", "childcare"),
+        "(ids 745255 for 2014-2021 and 1649860 for 2022-2025, stitched)", "per 1000", "childcare"),
 }
 
 
@@ -68,6 +72,7 @@ def step(name: str):
 
 
 def variables_table() -> pd.DataFrame:
+    """The `variables` table: one row per downloaded BDL variable."""
     rows = []
     for name, var_id in VARIABLES.items():
         rows.append((var_id, name, *VARIABLE_INFO[name]))
@@ -79,6 +84,7 @@ def variables_table() -> pd.DataFrame:
 
 
 def flags_table(client: BDLClient, used_flags: set[int]) -> pd.DataFrame:
+    """The `flags` table: BDL attribute dictionary plus how config.FLAG_POLICY treats each flag."""
     attrs = client.get_all_pages("attributes", {})
     rows = {a["id"]: (a["id"], (a.get("symbol") or "").strip(), (a.get("description") or "").strip())
             for a in attrs}
@@ -90,6 +96,7 @@ def flags_table(client: BDLClient, used_flags: set[int]) -> pd.DataFrame:
 
 
 def main(refresh: bool = False) -> None:
+    """Run every step; see the module docstring."""
     load_dotenv(ROOT / ".env")
     if refresh and RAW_DIR.exists():
         shutil.rmtree(RAW_DIR)
@@ -99,7 +106,7 @@ def main(refresh: bool = False) -> None:
         raw = extract_all(client)
 
     with step("flatten + flag policy"):
-        series = [k for k in raw if not k.startswith("units_") and k != "tfr"]
+        series = [k for k in raw if not k.startswith("units_") and k not in ("tfr", "mother_age")]
         obs = clean_observations(pd.concat([flatten(raw[k], k) for k in series], ignore_index=True))
         log.info("observations: %d rows, %d units, %d variables",
                  len(obs), obs["unit_id"].nunique(), obs["variable"].nunique())
@@ -114,13 +121,37 @@ def main(refresh: bool = False) -> None:
         obs_h = harmonise(obs, unit_map, population)
         merged = unit_map[unit_map["reason"] != "unchanged"]
         log.info("merged units: %s", merged.to_dict("records"))
-
-    with step("metrics, typology, quality, anomalies"):
-        metrics = build_county_metrics(obs_h)
         county_ids = set(unit_map["county_id"])
         counties = (counties_raw[counties_raw["unit_id"].isin(county_ids)]
-                    .rename(columns={"unit_id": "county_id"}))
+                    .rename(columns={"unit_id": "county_id"}).reset_index(drop=True))
+
+    with step("age-specific fertility rates (national)"):
+        women_age = (obs_h[obs_h["variable"].isin(AGE_GROUPS) & obs_h["county_id"].isin(counties["county_id"])]
+                     .rename(columns={"variable": "age_group", "value": "women"}))
+        women_national = women_age.pivot_table(index="year", columns="age_group", values="women",
+                                               aggfunc="sum").reset_index()
+        births_by_age = pd.concat(
+            [flatten(rows, label).rename(columns={"variable": "age", "value_clean": "births"})
+             for label, rows in raw["mother_age"].items() if rows], ignore_index=True)
+        births_by_age = clean_observations(births_by_age.rename(columns={"births": "value"})) \
+            .rename(columns={"value_clean": "births"})[["year", "age", "births"]]
+        asfr = national_asfr(births_by_age, women_national)
+        national_tfr = (5 * asfr.sum(axis=1)).round(3)
+        log.info("national TFR from age-specific rates: %s",
+                 national_tfr.loc[[2002, 2017, 2024, LAST_YEAR]].to_dict())
+
+    with step("metrics, areas, typology, quality, anomalies"):
+        metrics = build_county_metrics(obs_h, asfr)
         metrics = metrics[metrics["county_id"].isin(counties["county_id"])]
+        borders = load_geojson(GEOJSON_URL, GEOJSON_CACHE)
+        counties["area_type"] = area_types(counties, adjacency(borders), set(METRO_CORES))
+        women_series = metrics.set_index(["county_id", "year"])["women_15_49"]
+        counties["rebasing_effect"] = [rebasing_effect(women_series.loc[cid], CENSUS_REBASING_YEARS[-1])
+                                       for cid in counties["county_id"]]
+        log.info("area types: %s", counties["area_type"].value_counts().to_dict())
+        log.info("2020 rebasing effect (pp): min %.1f, max %.1f", counties["rebasing_effect"].min(),
+                 counties["rebasing_effect"].max())
+
         typology = classify_all(metrics)
         quality_input = obs_h.rename(columns={"value": "value_clean"})
         mean_births = metrics.groupby("county_id")["births"].mean()
@@ -128,30 +159,19 @@ def main(refresh: bool = False) -> None:
             grade_data_quality(quality_input, cid, QUALITY_KEY_VARS, mean_births.get(cid))
             for cid in typology["county_id"]
         ]
-        split_years = {int(r.split()[1].rstrip(":")) for r in merged["reason"]}
-        anomalies = []
+        split_years = {int(y) for y in merged["change_year"].dropna()}
+        anomalies, boundary = [], []
         for cid, part in metrics.groupby("county_id"):
-            for year in detect_anomalies(part.set_index("year")["births"], split_years):
+            by_year = part.set_index("year")
+            for year in detect_anomalies(by_year["births"], split_years):
                 anomalies.append({"county_id": cid, "year": year})
+            for year in detect_anomalies(by_year["women_15_49"], split_years | set(CENSUS_REBASING_YEARS),
+                                         threshold_pct=TYPOLOGY["boundary_jump_pct"]):
+                boundary.append({"county_id": cid, "year": year})
         log.info("typology: %s", typology["type"].value_counts().to_dict())
         log.info("quality grades: %s", typology["quality_grade"].value_counts().to_dict())
         log.info("unexplained births jumps (>30%%): %s", anomalies)
-        boundary = []
-        for cid, part in metrics.groupby("county_id"):
-            for year in detect_anomalies(part.set_index("year")["women_15_49"], split_years | set(CENSUS_REBASING_YEARS),
-                                         threshold_pct=TYPOLOGY["boundary_jump_pct"]):
-                boundary.append({"county_id": cid, "year": year})
         log.info("possible municipality transfers (women 15-49 jump >10%%): %s", boundary)
-
-    with step("validation against official TFR"):
-        tfr = flatten(raw["tfr"], "tfr")
-        tfr = clean_observations(tfr)
-        official_tfr = tfr.rename(columns={"unit_id": "subregion_id", "value_clean": "tfr"})[
-            ["subregion_id", "year", "tfr"]]
-        sub = subregion_gfr(metrics, counties)
-        validation, rho = validate_against_tfr(sub, official_tfr)
-        log.info("Spearman rho (our subregion GFR vs official TFR, %s): %.3f over %d subregions",
-                 validation["year"].max() if len(validation) else None, rho, len(validation))
 
     with step("SQLite"):
         if DB_PATH.exists():
@@ -168,19 +188,30 @@ def main(refresh: bool = False) -> None:
             "value": obs["value_clean"],
             "flag_id": obs["flag"],
         })
+        tfr = clean_observations(flatten(raw["tfr"], "tfr"))
+        official_tfr = tfr.rename(columns={"unit_id": "subregion_id", "value_clean": "tfr"})[
+            ["subregion_id", "year", "tfr"]]
+        asfr_long = asfr.reset_index().melt(id_vars="year", var_name="age_group", value_name="asfr")
         conn = connect(DB_PATH)
-        create_schema(conn)
-        load_tables(conn, {
-            "voivodeships": voivodeships,
-            "counties": counties[["county_id", "name", "voiv_id", "county_type", "subregion_id", "teryt"]],
-            "unit_map": unit_map_db[["original_unit_id", "original_name", "county_id", "reason"]],
-            "variables": variables,
-            "flags": flags_table(client, set(obs["flag"])),
-            "observations": observations,
-            "county_metrics": metrics,
-            "county_typology": typology,
-            "official_tfr": official_tfr.dropna(subset=["tfr"]),
-        })
+        try:
+            create_schema(conn)
+            load_tables(conn, {
+                "voivodeships": voivodeships,
+                "counties": counties[["county_id", "name", "voiv_id", "county_type", "subregion_id", "teryt",
+                                      "area_type", "rebasing_effect"]],
+                "unit_map": unit_map_db[["original_unit_id", "original_name", "county_id", "reason",
+                                         "change_year"]],
+                "variables": variables,
+                "flags": flags_table(client, set(obs["flag"])),
+                "observations": observations,
+                "county_metrics": metrics,
+                "county_typology": typology,
+                "official_tfr": official_tfr.dropna(subset=["tfr"]),
+                "county_women_age": women_age[["county_id", "year", "age_group", "women"]],
+                "national_asfr": asfr_long,
+            })
+        finally:
+            conn.close()
         PROCESSED_DIR.mkdir(parents=True, exist_ok=True)
         report.to_csv(PROCESSED_DIR / "missing_report.csv", index=False)
         pd.DataFrame(anomalies, columns=["county_id", "year"]).to_csv(PROCESSED_DIR / "anomalies.csv", index=False)
@@ -188,25 +219,50 @@ def main(refresh: bool = False) -> None:
                                                                      index=False)
         log.info("database: %s (%.1f MB)", DB_PATH, DB_PATH.stat().st_size / 1e6)
 
-    with step("figures"):
-        named = (metrics.merge(counties[["county_id", "name", "voiv_id", "county_type"]], on="county_id")
-                 .merge(voivodeships.rename(columns={"name": "voivodeship"}), on="voiv_id")
-                 .merge(typology[["county_id", "type"]], on="county_id", how="left"))
-        totals = metrics.groupby("year")[["births", "women_15_49"]].sum(min_count=1).reset_index()
-        totals["gfr"] = totals["births"] / totals["women_15_49"] * 1000
-        figs = {
-            "01_gfr_distribution": plots.plot_gfr_distribution(metrics),
-            "02_gfr_by_voivodeship": plots.plot_gfr_by_voivodeship(named, 2024),
-            "03_city_vs_land": plots.plot_city_vs_land(named, 2024),
-            "04_national_trend": plots.plot_national_trend(totals, CENSUS_REBASING_YEARS, "census rebasing"),
-            "05_voiv_small_multiples": plots.plot_voiv_small_multiples(run_query(conn, "voiv_gfr_by_year")),
-            "06_wage_vs_gfr": plots.plot_wage_vs_gfr(named, 2024),
-            "07_correlation": plots.plot_correlation_heatmap(metrics, 2024),
-            "08_tfr_validation": plots.plot_tfr_validation(validation, rho),
-        }
-        plots.save_all(figs, FIG_DIR)
-        conn.close()
-        log.info("national 2024: births=%.0f, GFR=%.2f", *totals.set_index("year").loc[2024, ["births", "gfr"]])
+    with step("validation, decomposition, figures"):
+        conn = connect(DB_PATH)
+        try:
+            validation = run_query(conn, "tfr_validation")
+            rho = {y: (part[["gfr", "tfr"]].corr(method="spearman").iloc[0, 1],
+                       part[["sfr", "tfr"]].corr(method="spearman").iloc[0, 1])
+                   for y, part in validation.groupby("year")}
+            for year in (2002, 2010, 2017, 2020, 2024, LAST_YEAR):
+                if year in rho:
+                    log.info("validation %s: Spearman GFR %.2f | age-standardised %.2f", year, *rho[year])
+            latest = validation[validation["year"] == validation["year"].max()]
+
+            births = metrics[["county_id", "year", "births"]]
+            groups = counties.set_index("county_id")["area_type"]
+            decomposition = decompose_from_tables(women_age, asfr_long, births, groups,
+                                                  DECOMPOSITION_START, LAST_YEAR)
+            log.info("births decomposition %s-%s:\n%s", DECOMPOSITION_START, LAST_YEAR,
+                     decomposition.round(1).to_string(index=False))
+
+            national = load_national(conn)
+            named = (metrics.merge(counties[["county_id", "name", "voiv_id", "county_type"]], on="county_id")
+                     .merge(voivodeships.rename(columns={"name": "voivodeship"}), on="voiv_id")
+                     .merge(typology[["county_id", "type"]], on="county_id", how="left"))
+            figs = {
+                "01_gfr_distribution": plots.plot_gfr_distribution(metrics, (2014, LAST_YEAR)),
+                "02_gfr_by_voivodeship": plots.plot_gfr_by_voivodeship(named, LAST_YEAR),
+                "03_city_vs_land": plots.plot_city_vs_land(named, LAST_YEAR),
+                "04_national_trend": plots.plot_national_trend(
+                    national, list(CENSUS_REBASING_YEARS), "census rebasing", POLICY_EVENTS,
+                    rate_col="tfr", rate_label="TFR (children per woman)"),
+                "05_voiv_small_multiples": plots.plot_voiv_small_multiples(
+                    run_query(conn, "voiv_gfr_by_year"), national),
+                "06_wage_vs_gfr": plots.plot_wage_vs_gfr(named, LAST_YEAR),
+                "07_correlation": plots.plot_correlation_heatmap(metrics, LAST_YEAR),
+                "08_tfr_validation": plots.plot_tfr_validation(latest, rho[latest["year"].max()][1], y="sfr"),
+                "09_births_decomposition": plots.plot_births_decomposition(decomposition, DECOMPOSITION_START,
+                                                                           LAST_YEAR),
+            }
+            plots.save_all(figs, FIG_DIR)
+            last = national.set_index("year").loc[LAST_YEAR]
+            log.info("national %s: births=%.0f, GFR=%.2f, TFR=%.3f", LAST_YEAR, last["births"], last["gfr"],
+                     last["tfr"])
+        finally:
+            conn.close()
 
 
 if __name__ == "__main__":

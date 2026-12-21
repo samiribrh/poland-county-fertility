@@ -5,7 +5,8 @@ from src import config
 
 def test_years_and_policy():
     assert config.YEARS[0] == 2002
-    assert config.YEARS[-1] == 2024
+    assert config.YEARS[-1] == 2025
+    assert config.LAST_YEAR == 2025
     assert config.FLAG_POLICY[1] == "keep"
     assert config.FLAG_POLICY[91] == "missing_confidential"
     assert "births" in config.COUNT_VARIABLES

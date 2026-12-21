@@ -15,6 +15,7 @@ import pandas as pd
 import seaborn as sns
 from matplotlib.colors import LinearSegmentedColormap
 from matplotlib.figure import Figure
+from matplotlib.ticker import MaxNLocator
 
 BLUE, ORANGE, AQUA = "#257de0", "#f47230", "#00b894"
 INK, INK_2, GRID, NEUTRAL = "#191919", "#666666", "#e6e6e6", "#9c9c9c"
@@ -95,33 +96,57 @@ def plot_city_vs_land(metrics_named: pd.DataFrame, year: int) -> Figure:
 
 
 def plot_national_trend(national: pd.DataFrame, break_years: list[int] | None = None,
-                        break_label: str = "method change") -> Figure:
-    """Two panels (never a dual axis): national births and national GFR over time.
+                        break_label: str = "method change", events: dict[int, str] | None = None,
+                        rate_col: str = "gfr", rate_label: str = "GFR") -> Figure:
+    """Two panels (never a dual axis): national births and a national fertility rate over time.
 
-    ``break_years`` get a dashed line and ``break_label`` (e.g. census-based population rebasing).
+    ``break_years`` get a dashed grey line and ``break_label`` (e.g. census rebasing);
+    ``events`` ({year: label}) get a dotted line with a label (timing markers only).
     """
     _style()
     fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(8, 6), sharex=True)
     ax1.plot(national["year"], national["births"] / 1000, color=BLUE, marker="o", markersize=4)
     ax1.set(ylabel="Live births (thousands)")
-    ax2.plot(national["year"], national["gfr"], color=BLUE, marker="o", markersize=4)
-    ax2.set(ylabel="GFR", xlabel="Year")
-    for year in break_years or []:
+    ax2.plot(national["year"], national[rate_col], color=BLUE, marker="o", markersize=4)
+    ax2.set(ylabel=rate_label, xlabel="Year")
+    ax2.xaxis.set_major_locator(MaxNLocator(integer=True))
+    first, last = national["year"].min(), national["year"].max()
+    for year in [y for y in (break_years or []) if first <= y <= last]:
         for ax in (ax1, ax2):
             ax.axvline(year, color=NEUTRAL, linestyle="--", linewidth=1)
         ax1.annotate(break_label, (year, ax1.get_ylim()[1]), fontsize=8, color=INK_2,
                      ha="left", va="top", xytext=(3, -3), textcoords="offset points")
+    for year, label in (events or {}).items():
+        if not first <= year <= last:
+            continue
+        ax2.axvline(year, color=ORANGE, linestyle=":", linewidth=1.2)
+        ax2.annotate(label, (year, ax2.get_ylim()[0]), fontsize=8, color=INK_2, rotation=90,
+                     ha="right", va="bottom", xytext=(-2, 3), textcoords="offset points")
     first, last = int(national["year"].min()), int(national["year"].max())
     fig.suptitle(f"Poland: births and fertility, {first}–{last}", fontweight="bold")
     fig.tight_layout()
     return fig
 
 
-def plot_voiv_small_multiples(voiv_by_year: pd.DataFrame) -> Figure:
-    """One small panel per voivodeship; the grey line is the average of all voivodeships."""
+def plot_voiv_small_multiples(voiv_by_year: pd.DataFrame, national: pd.DataFrame | None = None) -> Figure:
+    """One small panel per voivodeship; the grey line is Poland's GFR (total births / total women).
+
+    Without ``national`` the grey line is computed from the voivodeships shown, if they
+    carry births and women, else it is their mean.
+    """
     _style()
     df = voiv_by_year.dropna(subset=["gfr"])
-    average = df.groupby("year")["gfr"].mean()
+    first, last = int(df["year"].min()), int(df["year"].max())
+    if national is not None:
+        average = national.set_index("year")["gfr"].loc[first:last]
+        reference = "grey = Poland"
+    elif {"births", "women_15_49"} <= set(df.columns):
+        sums = df.groupby("year")[["births", "women_15_49"]].sum()
+        average = sums["births"] / sums["women_15_49"] * 1000
+        reference = "grey = all shown"
+    else:
+        average = df.groupby("year")["gfr"].mean()
+        reference = "grey = mean"
     order = sorted(df["voivodeship"].unique(), key=polish_sort_key)
     grid = sns.FacetGrid(df, col="voivodeship", col_order=order, col_wrap=4, height=2, aspect=1.4, sharey=True)
     for ax, name in zip(grid.axes.flat, order):
@@ -130,8 +155,9 @@ def plot_voiv_small_multiples(voiv_by_year: pd.DataFrame) -> Figure:
         ax.plot(part["year"], part["gfr"], color=BLUE)
         ax.set_title(name, fontsize=9)
     grid.set_axis_labels("", "GFR")
-    first, last = int(df["year"].min()), int(df["year"].max())
-    grid.figure.suptitle(f"Fertility trend by voivodeship, {first}–{last} (grey = mean of voivodeships)",
+    for ax in grid.axes.flat:
+        ax.xaxis.set_major_locator(MaxNLocator(integer=True, nbins=4))
+    grid.figure.suptitle(f"Fertility trend by voivodeship, {first}–{last} ({reference})",
                          fontweight="bold")
     grid.figure.tight_layout()
     return grid.figure
@@ -181,14 +207,47 @@ def plot_correlation_heatmap(metrics: pd.DataFrame, year: int) -> Figure:
     return fig
 
 
-def plot_tfr_validation(validation_df: pd.DataFrame, rho: float) -> Figure:
-    """Our subregion GFR vs the official GUS TFR: checks that our metric ranks regions the same way."""
+def plot_tfr_validation(validation_df: pd.DataFrame, rho: float, y: str = "gfr") -> Figure:
+    """Our subregion measure vs the official GUS TFR: does it rank regions the same way?
+
+    ``y`` = "gfr" (crude) or "sfr" (age-standardised ratio).
+    """
     _style()
-    fig, ax = plt.subplots(figsize=(6, 5))
-    ax.scatter(validation_df["tfr"], validation_df["gfr"], s=36, color=BLUE,
-               edgecolor="white", linewidth=0.8)
-    ax.set(xlabel="Official total fertility rate (GUS)", ylabel="Our GFR (births per 1000 women 15–49)")
-    ax.set_title(f"Validation: our GFR vs official TFR by subregion (Spearman ρ = {rho:.2f})")
+    names = {"gfr": ("our GFR", "Our GFR (births per 1000 women 15–49)"),
+             "sfr": ("our age-standardised ratio", "Our age-standardised fertility ratio (Poland = 1)")}
+    short, label = names[y]
+    year = int(validation_df["year"].max()) if "year" in validation_df else None
+    fig, ax = plt.subplots(figsize=(6.5, 5))
+    ax.scatter(validation_df["tfr"], validation_df[y], s=36, color=BLUE, edgecolor="white", linewidth=0.8)
+    ax.set(xlabel="Official total fertility rate (GUS)", ylabel=label)
+    when = f", {year}" if year else ""
+    ax.set_title(f"Validation{when}: {short} vs official TFR\n(73 subregions, Spearman ρ = {rho:.2f})")
+    return fig
+
+
+def plot_births_decomposition(decomposition: pd.DataFrame, y0: int, y1: int) -> Figure:
+    """Stacked bars: how much of each group's change in births comes from fewer women,
+    an older age structure, or lower fertility (shares of the log change, sum = 100%)."""
+    _style()
+    parts = [("share_women", "Fewer women 15–49", NEUTRAL),
+             ("share_age_structure", "Older age structure", ORANGE),
+             ("share_fertility", "Lower fertility", BLUE)]
+    df = decomposition.iloc[::-1]
+    labels = [f"{g}  ({c:+.0f}% births)" for g, c in zip(df["group"], df["births_change_pct"])]
+    fig, ax = plt.subplots(figsize=(8.5, 0.6 * len(df) + 1.8))
+    left_pos = pd.Series(0.0, index=df.index)
+    left_neg = pd.Series(0.0, index=df.index)
+    for col, label, color in parts:
+        values = df[col]
+        left = left_pos.where(values >= 0, left_neg)
+        ax.barh(labels, values, left=left, color=color, label=label, edgecolor="white", linewidth=2)
+        left_pos = left_pos + values.clip(lower=0)
+        left_neg = left_neg + values.clip(upper=0)
+    ax.axvline(0, color=INK_2, linewidth=0.8)
+    ax.set(xlabel="Share of the change in births (%)", ylabel="")
+    ax.set_title(f"Why births changed, {y0}–{y1}: women, age structure, fertility")
+    ax.legend(frameon=False, loc="upper center", bbox_to_anchor=(0.5, -0.18), ncol=3)
+    fig.tight_layout()
     return fig
 
 

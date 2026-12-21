@@ -11,14 +11,15 @@ from src.db import connect, create_schema, run_query
 QUERY_PARAMS = {
     "top_bottom_counties": {"year": 2024, "n": 2},
     "wage_quintiles_gfr": {"year": 2024},
+    "change_ranked": {"y0": 2014, "y1": 2024},
 }
 
 
-def test_schema_creates_nine_tables():
+def test_schema_creates_eleven_tables():
     conn = connect(":memory:")
     create_schema(conn)
     n = conn.execute("SELECT COUNT(*) FROM sqlite_master WHERE type='table'").fetchone()[0]
-    assert n == 9
+    assert n == 11
 
 
 def test_fk_enforced(fixture_db):
@@ -43,7 +44,7 @@ def test_voiv_gfr_is_weighted(fixture_db):
 
 
 def test_change_ranked_within_voivodeship(fixture_db):
-    df = run_query(connect(fixture_db), "change_2014_2024_ranked")
+    df = run_query(connect(fixture_db), "change_ranked", {"y0": 2014, "y1": 2024})
     assert {"county_name", "voivodeship", "pct_change", "rank_in_voiv"} <= set(df.columns)
     assert df["pct_change"].round(6).eq(-20.0).all()     # every fixture county fell 20%
     assert set(df["rank_in_voiv"]) == {1}                 # ties share rank 1
@@ -64,7 +65,7 @@ def test_tfr_validation_joins(fixture_db):
 def test_every_query_runs(fixture_db):
     conn = connect(fixture_db)
     files = sorted((SQL_DIR / "queries").glob("*.sql"))
-    assert len(files) == 8
+    assert len(files) == 9
     for f in files:
         df = run_query(conn, f.stem, QUERY_PARAMS.get(f.stem))
         assert isinstance(df, pd.DataFrame) and not df.empty, f.stem
@@ -138,3 +139,24 @@ def test_national_skips_incomplete_years(fixture_db):
     conn.execute("UPDATE county_metrics SET births = NULL WHERE county_id = '011212001000' AND year = 2014")
     conn.commit()
     assert list(load_national(conn)["year"]) == [2024]
+
+
+
+def test_area_type_trend_groups_by_area(fixture_db):
+    df = run_query(connect(fixture_db), "area_type_trend")
+    row = df[(df["area_type"] == "Metro core") & (df["year"] == 2024)].iloc[0]
+    assert row["births"] == 8000 + 7500
+    assert row["gfr"] == pytest.approx((8000 + 7500) / (200000 + 150000) * 1000)
+    assert {"sfr", "n_counties"} <= set(df.columns)
+
+
+def test_tfr_validation_has_both_measures(fixture_db):
+    df = run_query(connect(fixture_db), "tfr_validation")
+    assert {"gfr", "sfr", "tfr"} <= set(df.columns)
+
+
+def test_national_has_tfr_from_age_specific_rates(fixture_db):
+    from src.db import load_national
+
+    df = load_national(connect(fixture_db)).set_index("year")
+    assert df.loc[2024, "tfr"] == pytest.approx(5 * (0.01 + 0.04 + 0.09 + 0.08 + 0.03 + 0.006 + 0.0004))

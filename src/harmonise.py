@@ -104,7 +104,7 @@ def detect_splits(obs: pd.DataFrame, years: list[int]) -> pd.DataFrame:
     - A unit whose births END before the last year (a city absorbed in year Y)
       is merged into the county whose births ROSE by >40% in Y.
     Name matches ("Wałbrzych" ↔ "wałbrzyski") are preferred.
-    Returns ``unit_map(original_unit_id, county_id, reason)`` for all units.
+    Returns ``unit_map(original_unit_id, county_id, reason, change_year)`` for all units.
     """
     births = obs[obs["variable"] == "births"].dropna(subset=["value_clean"])
     names = obs.drop_duplicates("unit_id").set_index("unit_id")["unit_name"]
@@ -112,27 +112,33 @@ def detect_splits(obs: pd.DataFrame, years: list[int]) -> pd.DataFrame:
     first_year = births.groupby("unit_id")["year"].min()
     last_year = births.groupby("unit_id")["year"].max()
 
-    mapping = {uid: (uid, "unchanged") for uid in names.index}
+    mapping = {uid: (uid, "unchanged", None) for uid in names.index}
     for uid in series.index:
         start, end = first_year[uid], last_year[uid]
         if start > years[0]:          # appeared: split off from a county
+            change_year, kind = int(start), "split"
             partner = _find_partner(uid, start - 1, start, series, names, "drop")
-            reason = f"split {start}: merged into {{}}"
-        elif end < years[-1]:         # disappeared: absorbed by a county
+        elif end < years[-1] - 1:     # disappeared (a unit missing only the newest year is not "gone")
+            change_year, kind = int(end + 1), "merged"
             partner = _find_partner(uid, end, end + 1, series, names, "rise")
-            reason = f"merged {end + 1}: absorbed by {{}}"
         else:
             continue
         if partner is None:
             log.warning("Unit %s (%s) changes in the period but no partner county found", uid, names[uid])
             continue
-        mapping[uid] = (partner, reason.format(names[partner]))
+        if kind == "split":
+            reason = f"split {change_year}: merged into {names[partner]}"
+        else:
+            reason = f"merged {change_year}: absorbed by {names[partner]}"
+        mapping[uid] = (partner, reason, change_year)
         log.info("Harmonisation: %s → %s", names[uid], names[partner])
 
-    return pd.DataFrame(
-        [(orig, cid, reason) for orig, (cid, reason) in mapping.items()],
-        columns=["original_unit_id", "county_id", "reason"],
+    out = pd.DataFrame(
+        [(orig, cid, reason, year) for orig, (cid, reason, year) in mapping.items()],
+        columns=["original_unit_id", "county_id", "reason", "change_year"],
     )
+    out["change_year"] = out["change_year"].astype("Int64")
+    return out
 
 
 # --- Harmonisation -----------------------------------------------------------

@@ -46,6 +46,8 @@ def test_detect_walbrzych_split(walbrzych_obs):
     unit_map = detect_splits(walbrzych_obs, YEARS).set_index("original_unit_id")
     assert unit_map.loc[CITY, "county_id"] == LAND
     assert "split" in unit_map.loc[CITY, "reason"]
+    assert unit_map.loc[CITY, "change_year"] == 2013
+    assert pd.isna(unit_map.loc[OTHER, "change_year"])
     assert unit_map.loc[LAND, "county_id"] == LAND
     assert unit_map.loc[OTHER, "county_id"] == OTHER
     assert unit_map.loc[OTHER, "reason"] == "unchanged"
@@ -108,6 +110,7 @@ def test_detect_unit_that_ends_merges_into_absorbing_county():
     unit_map = detect_splits(pd.DataFrame(rows), [2002, 2003, 2004]).set_index("original_unit_id")
     assert unit_map.loc[old_city, "county_id"] == LAND
     assert "merged" in unit_map.loc[old_city, "reason"] and "2003" in unit_map.loc[old_city, "reason"]
+    assert unit_map.loc[old_city, "change_year"] == 2003
     assert unit_map.loc[OTHER, "reason"] == "unchanged"
 
 

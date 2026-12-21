@@ -10,8 +10,8 @@ import logging
 
 from src.bdl_client import BDLClient
 from src.config import (
-    COUNTY_LEVEL, STITCHED_VARIABLES, SUBREGION_LEVEL, TFR_VARIABLE, VARIABLES, VOIV_LEVEL,
-    WOMEN_AGE_VARIABLES, YEARS,
+    COUNTY_LEVEL, MOTHER_AGE_VARIABLES, NATIONAL_LEVEL, STITCHED_VARIABLES, SUBREGION_LEVEL,
+    TFR_VARIABLE, VARIABLES, VOIV_LEVEL, WOMEN_AGE_VARIABLES, YEARS,
 )
 
 log = logging.getLogger(__name__)
@@ -65,6 +65,9 @@ def extract_all(client: BDLClient) -> dict[str, list[dict]]:
     if TFR_VARIABLE is not None:
         log.info("Fetching official TFR (variable %s)", TFR_VARIABLE)
         raw["tfr"] = extract_variable(client, TFR_VARIABLE, SUBREGION_LEVEL, YEARS)
+    log.info("Fetching national births by single age of mother (%d series)", len(MOTHER_AGE_VARIABLES))
+    raw["mother_age"] = {label: extract_variable(client, var_id, NATIONAL_LEVEL, YEARS)
+                         for label, var_id in MOTHER_AGE_VARIABLES.items()}
     for level in (VOIV_LEVEL, SUBREGION_LEVEL, COUNTY_LEVEL):
         raw[f"units_{level}"] = extract_units(client, level)
     return raw

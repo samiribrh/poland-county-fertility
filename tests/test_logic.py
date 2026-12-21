@@ -6,7 +6,7 @@ import pandas as pd
 import pytest
 
 from src.config import YEARS
-from src.logic import classify_all, classify_county, detect_anomalies, grade_data_quality
+from src.logic import Window, classify_all, classify_county, detect_anomalies, grade_data_quality
 
 NAN = math.nan
 MEDIAN = 40.0
@@ -18,11 +18,11 @@ WAGE_MEDIAN = 100.0
     "gfr_value, wage, pct, expected",
     [
         (NAN, 100.0, -10.0, "Insufficient data"),
-        (45.0, 120.0, -40.0, "Fast decline"),          # decline rule wins over everything
-        (45.0, 110.0, -15.0, "Prosperous & fertile"),
-        (35.0, 110.0, -15.0, "Prosperous, low fertility"),
-        (45.0, 90.0, -15.0, "Resilient"),
-        (35.0, 90.0, -15.0, "Struggling"),
+        (45.0, 120.0, -40.0, "Faster decline"),          # decline rule wins over everything
+        (45.0, 110.0, -15.0, "Higher wage, higher fertility"),
+        (35.0, 110.0, -15.0, "Higher wage, lower fertility"),
+        (45.0, 90.0, -15.0, "Lower wage, higher fertility"),
+        (35.0, 90.0, -15.0, "Lower wage, lower fertility"),
     ],
 )
 def test_classify_county_branches(gfr_value, wage, pct, expected):
@@ -31,7 +31,7 @@ def test_classify_county_branches(gfr_value, wage, pct, expected):
 
 def test_fast_decline_boundary_is_strict():
     # exactly national - margin (−30) is NOT fast decline
-    assert classify_county(45.0, MEDIAN, 110.0, WAGE_MEDIAN, -30.0, NATIONAL) == "Prosperous & fertile"
+    assert classify_county(45.0, MEDIAN, 110.0, WAGE_MEDIAN, -30.0, NATIONAL) == "Higher wage, higher fertility"
 
 
 def test_classify_all_uses_national_change():
@@ -45,17 +45,17 @@ def test_classify_all_uses_national_change():
             "women_15_49": [1000.0, 1000.0, 1000.0, 1000.0],
         }
     )
-    out = classify_all(metrics, start=range(2014, 2015), end=range(2024, 2025)).set_index("county_id")
+    out = classify_all(metrics, start=Window(2014, 2014), end=Window(2024, 2024), rate="gfr").set_index("county_id")
     # national GFR: 90/2000 → 63/2000 = −30%; A is −50% < −40% → fast decline
-    assert out.loc["A", "type"] == "Fast decline"
-    assert out.loc["A", "period"] == "2014-2014 vs 2024-2024"
-    assert out.loc["B", "type"] == "Resilient"
+    assert out.loc["A", "type"] == "Faster decline"
+    assert out.loc["A", "period"] == "2014 vs 2024"
+    assert out.loc["B", "type"] == "Lower wage, higher fertility"
 
 
 def test_wage_threshold_is_county_median_not_100():
     # every county below the national index 100, but split by the county median (85)
-    assert classify_county(45.0, MEDIAN, 88.0, 85.0, -15.0, NATIONAL) == "Prosperous & fertile"
-    assert classify_county(45.0, MEDIAN, 80.0, 85.0, -15.0, NATIONAL) == "Resilient"
+    assert classify_county(45.0, MEDIAN, 88.0, 85.0, -15.0, NATIONAL) == "Higher wage, higher fertility"
+    assert classify_county(45.0, MEDIAN, 80.0, 85.0, -15.0, NATIONAL) == "Lower wage, higher fertility"
 
 
 def _obs(missing_share: float) -> pd.DataFrame:
@@ -105,16 +105,17 @@ def test_detect_anomalies_skips_nan():
 
 
 def test_classify_all_uses_pooled_three_year_windows():
-    # county A: one bad final year only; pooled 2022-24 is close to pooled 2013-15 → not "Fast decline"
+    # county A: one bad final year only; pooled 2022-24 is close to pooled 2013-15 → not "Faster decline"
     rows = []
     for cid, series in {"A": {2013: 40, 2014: 40, 2015: 40, 2022: 40, 2023: 40, 2024: 16},
                         "B": {2013: 40, 2014: 40, 2015: 40, 2022: 32, 2023: 32, 2024: 32}}.items():
         for year, births in series.items():
             rows.append({"county_id": cid, "year": year, "births": float(births), "women_15_49": 1000.0,
                          "gfr": births, "wage_index": 100.0})
-    out = classify_all(pd.DataFrame(rows)).set_index("county_id")
-    assert out.loc["A", "period"] == "2013-2015 vs 2022-2024"
-    assert out.loc["A", "type"] != "Fast decline"
+    out = classify_all(pd.DataFrame(rows), start=Window(2013, 2015), end=Window(2022, 2024),
+                       rate="gfr").set_index("county_id")
+    assert out.loc["A", "period"] == "2013–15 vs 2022–24"
+    assert out.loc["A", "type"] != "Faster decline"
 
 
 def test_grade_small_county_capped_at_b():
@@ -127,3 +128,23 @@ def test_detect_anomalies_custom_threshold():
     series = pd.Series([100.0, 115.0, 116.0], index=[2002, 2003, 2004])
     assert detect_anomalies(series, set()) == []
     assert detect_anomalies(series, set(), threshold_pct=10.0) == [2003]
+
+
+
+def test_window_years_and_label():
+    w = Window(2023, 2025)
+    assert w.years == [2023, 2024, 2025]
+    assert w.label == "2023–25"
+    assert Window(2024, 2024).label == "2024"
+
+
+def test_classify_all_age_standardised_uses_expected_births():
+    # same births and women, but B has an older age structure (fewer expected births) → higher SFR
+    rows = []
+    for cid, expected, wage in (("A", 50.0, 95.0), ("B", 25.0, 80.0)):
+        for year in (2020, 2021, 2022, 2023, 2024, 2025):
+            rows.append({"county_id": cid, "year": year, "births": 40.0, "women_15_49": 1000.0,
+                         "expected_births": expected, "gfr": 40.0, "wage_index": wage})
+    out = classify_all(pd.DataFrame(rows), start=Window(2020, 2022), end=Window(2023, 2025)).set_index("county_id")
+    assert out.loc["B", "type"] == "Lower wage, higher fertility"
+    assert out.loc["A", "type"] == "Higher wage, lower fertility"

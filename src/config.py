@@ -17,7 +17,30 @@ FIG_DIR: Path = ROOT / "figures"
 SQL_DIR: Path = ROOT / "sql"
 
 # --- Scope -------------------------------------------------------------------
-YEARS: list[int] = list(range(2002, 2025))  # 2002..2024 inclusive
+YEARS: list[int] = list(range(2002, 2026))  # 2002..2025 inclusive
+LAST_YEAR: int = YEARS[-1]
+BASE_YEAR: int = 2014                        # reference year for "change since" figures
+
+# Population figures were re-based on census results (NSP 2011, NSP 2021).
+CENSUS_REBASING_YEARS: tuple[int, ...] = (2010, 2020)
+
+# Policy and shock timing markers for trend charts (descriptive only, no causal claim).
+POLICY_EVENTS: dict[int, str] = {
+    2016: "500+ (2nd child+)",
+    2019: "500+ every child",
+    2020: "COVID-19",
+    2024: "800+",
+}
+
+# City counties of the regional capitals (TERYT). Their neighbouring land counties
+# form the "suburban ring" (src/areas.py). Tricity = Gdańsk, Gdynia, Sopot.
+METRO_CORES: dict[str, str] = {
+    "1465": "Warszawa", "1261": "Kraków", "1061": "Łódź", "0264": "Wrocław", "3064": "Poznań",
+    "2261": "Gdańsk", "2262": "Gdynia", "2264": "Sopot", "3262": "Szczecin", "0461": "Bydgoszcz",
+    "0463": "Toruń", "0663": "Lublin", "2469": "Katowice", "2061": "Białystok", "1863": "Rzeszów",
+    "2661": "Kielce", "2862": "Olsztyn", "1661": "Opole", "0861": "Gorzów Wielkopolski",
+    "0862": "Zielona Góra",
+}
 
 # --- GUS BDL API -------------------------------------------------------------
 API_BASE: str = "https://bdl.stat.gov.pl/api/v1"
@@ -41,7 +64,7 @@ VARIABLES: dict[str, int] = {
 # A series published under different IDs over time: (id, first_year, last_year).
 STITCHED_VARIABLES: dict[str, list[tuple[int, int, int]]] = {
     # places in nurseries (+wards) and children's clubs per 1000 children up to age 3 (P3227)
-    "nursery_places_per_1000": [(745255, 2014, 2021), (1649860, 2022, 2024)],
+    "nursery_places_per_1000": [(745255, 2014, 2021), (1649860, 2022, 2025)],
 }
 NURSERY_SERIES_BREAK: int = 2022   # "nursery wards" leave the definition from 2022
 
@@ -49,6 +72,51 @@ NURSERY_SERIES_BREAK: int = 2022   # "nursery wards" leave the definition from 2
 WOMEN_AGE_VARIABLES: dict[str, int] = {
     "women_15_19": 72299, "women_20_24": 47738, "women_25_29": 47696, "women_30_34": 47695,
     "women_35_39": 47716, "women_40_44": 47698, "women_45_49": 47727,
+}
+
+# Live births by single age of mother (P2167), NATIONAL level (used for age-specific
+# fertility rates and age standardisation, see src/standardise.py); 2002-2025.
+NATIONAL_LEVEL: int = 0
+MOTHER_AGE_VARIABLES: dict[str, int] = {
+    "12 and less": 59888,
+    "13": 59862,
+    "14": 59882,
+    "15": 59879,
+    "16": 59869,
+    "17": 59865,
+    "18": 59861,
+    "19": 59856,
+    "20": 59883,
+    "21": 59872,
+    "22": 59858,
+    "23": 59875,
+    "24": 59855,
+    "25": 59864,
+    "26": 59863,
+    "27": 59870,
+    "28": 59887,
+    "29": 59884,
+    "30": 59893,
+    "31": 59889,
+    "32": 59866,
+    "33": 59859,
+    "34": 59876,
+    "35": 59890,
+    "36": 59892,
+    "37": 59871,
+    "38": 59873,
+    "39": 59860,
+    "40": 59886,
+    "41": 59880,
+    "42": 59891,
+    "43": 59867,
+    "44": 59881,
+    "45": 59885,
+    "46": 59878,
+    "47": 59857,
+    "48": 59877,
+    "49": 59874,
+    "50 and more": 59854,
 }
 
 # Official total fertility rate ("fertility", P2346), subregion level only; used 2002-2024.

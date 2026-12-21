@@ -15,14 +15,17 @@ CREATE TABLE counties (
     voiv_id      TEXT NOT NULL REFERENCES voivodeships(voiv_id),
     county_type  TEXT NOT NULL CHECK (county_type IN ('city', 'land')),
     subregion_id TEXT,
-    teryt        TEXT                    -- 4-digit code used by the map
+    teryt        TEXT,                   -- 4-digit code used by the map
+    area_type    TEXT CHECK (area_type IN ('Metro core', 'Suburban ring', 'Other city', 'Periphery')),
+    rebasing_effect REAL                 -- extra % change of women 15-49 at the 2020 census rebasing
 );
 
 CREATE TABLE unit_map (
     original_unit_id TEXT PRIMARY KEY,   -- unit as published by GUS
     original_name    TEXT,
     county_id        TEXT NOT NULL REFERENCES counties(county_id),
-    reason           TEXT NOT NULL       -- 'unchanged' or 'split YYYY: ...'
+    reason           TEXT NOT NULL,      -- 'unchanged' or 'split YYYY: ...'
+    change_year      INTEGER             -- year of the territorial change (NULL if unchanged)
 );
 
 CREATE TABLE variables (
@@ -63,7 +66,25 @@ CREATE TABLE county_metrics (            -- derived, wide: one row per county-ye
     dwellings_per_1000     REAL,
     net_migration          REAL,
     urban_share            REAL,
+    expected_births        REAL,         -- births if the county had national age-specific rates
+    sfr                    REAL,         -- standardised fertility ratio = births / expected_births
+    tfr_std                REAL,         -- age-standardised TFR = sfr x national TFR
     PRIMARY KEY (county_id, year)
+);
+
+CREATE TABLE county_women_age (          -- women by 5-year age group (long format)
+    county_id TEXT    NOT NULL REFERENCES counties(county_id),
+    year      INTEGER NOT NULL,
+    age_group TEXT    NOT NULL,          -- women_15_19 ... women_45_49
+    women     REAL,
+    PRIMARY KEY (county_id, year, age_group)
+);
+
+CREATE TABLE national_asfr (             -- national age-specific fertility rates (births per woman)
+    year      INTEGER NOT NULL,
+    age_group TEXT    NOT NULL,
+    asfr      REAL    NOT NULL,
+    PRIMARY KEY (year, age_group)
 );
 
 CREATE TABLE county_typology (

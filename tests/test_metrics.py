@@ -81,3 +81,18 @@ def test_nursery_indicator_per_1000_converted_to_per_100():
     values = {"births": 1.0, "nursery_places_per_1000": 250.0}
     m = build_county_metrics(pd.DataFrame(harmonised("A", 2024, values)))
     assert m.iloc[0]["nursery_places_per_100"] == pytest.approx(25.0)
+
+
+def test_build_metrics_adds_age_standardised_rates():
+    asfr = pd.DataFrame({w: [0.01] for w in WOMEN}, index=pd.Index([2024], name="year"))
+    values = {"births": 21.0, **{w: 200.0 for w in WOMEN}}       # expected = 7 × 200 × 0.01 = 14
+    m = build_county_metrics(pd.DataFrame(harmonised("A", 2024, values)), asfr=asfr)
+    row = m.iloc[0]
+    assert row["expected_births"] == pytest.approx(14.0)
+    assert row["sfr"] == pytest.approx(1.5)
+    assert row["tfr_std"] == pytest.approx(1.5 * 5 * 0.07)
+
+
+def test_build_metrics_without_asfr_has_nan_sfr():
+    m = build_county_metrics(pd.DataFrame(harmonised("A", 2024, {"births": 1.0, **{w: 1.0 for w in WOMEN}})))
+    assert m["sfr"].isna().all()

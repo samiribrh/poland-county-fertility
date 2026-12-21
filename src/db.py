@@ -14,6 +14,7 @@ from src.config import SQL_DIR
 LOAD_ORDER = [
     "voivodeships", "counties", "unit_map", "variables", "flags",
     "observations", "county_metrics", "county_typology", "official_tfr",
+    "county_women_age", "national_asfr",
 ]
 
 
@@ -78,7 +79,7 @@ def run_query(conn: sqlite3.Connection, name: str, params: dict | None = None) -
 
 # --- Ready-made views used by the notebook and the Streamlit app -------------
 METRICS_NAMED_SQL = """
-SELECT m.*, c.name, c.county_type, c.teryt, c.subregion_id,
+SELECT m.*, c.name, c.county_type, c.teryt, c.subregion_id, c.area_type, c.rebasing_effect,
        v.name AS voivodeship,
        c.name || ' (' || v.name || ')' AS label,   -- unique: 10 county names occur twice in Poland
        t.type, t.quality_grade
@@ -94,9 +95,10 @@ SELECT year,
        SUM(births)                                AS births,
        SUM(women_15_49)                           AS women_15_49,
        1000.0 * SUM(births) / SUM(women_15_49)    AS gfr,
-       1000.0 * SUM(births) / SUM(population)     AS crude_birth_rate
+       1000.0 * SUM(births) / SUM(population)     AS crude_birth_rate,
+       (SELECT 5 * SUM(a.asfr) FROM national_asfr AS a WHERE a.year = county_metrics.year) AS tfr
 FROM county_metrics
-WHERE births IS NOT NULL AND women_15_49 IS NOT NULL
+WHERE births IS NOT NULL AND women_15_49 IS NOT NULL AND population IS NOT NULL
 GROUP BY year
 HAVING COUNT(*) = (SELECT COUNT(*) FROM counties)   -- only years where every county has data
 ORDER BY year

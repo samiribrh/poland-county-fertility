@@ -20,6 +20,8 @@ def fixture_tables() -> dict[str, pd.DataFrame]:
             "county_type": ["city", "land", "land", "city"],
             "subregion_id": ["S1", "S1", "S2", "S2"],
             "teryt": ["1261", "1201", "0221", "0264"],
+            "area_type": ["Metro core", "Periphery", "Suburban ring", "Metro core"],
+            "rebasing_effect": [9.1, -2.0, -3.5, 13.3],
         }
     )
     unit_map = pd.DataFrame(
@@ -59,7 +61,8 @@ def fixture_tables() -> dict[str, pd.DataFrame]:
                          "population": w * 4, "gfr": b / w * 1000, "crude_birth_rate": b / (w * 4) * 1000,
                          "wage_index": {"krk": 130, "boch": 85, "wal": 80, "wro": 125}[key],
                          "unemployment": 5.0, "nursery_places_per_100": 20.0, "dwellings_per_1000": 5.0,
-                         "net_migration": 1.0, "urban_share": 50.0})
+                         "net_migration": 1.0, "urban_share": 50.0,
+                         "expected_births": w * 0.04, "sfr": b / (w * 0.04), "tfr_std": b / (w * 0.04) * 1.2})
     county_metrics = pd.DataFrame(rows)
     county_typology = pd.DataFrame(
         {"county_id": list(C.values()), "period": ["2014-2024"] * 4,
@@ -67,10 +70,17 @@ def fixture_tables() -> dict[str, pd.DataFrame]:
          "quality_grade": ["A", "A", "B", "A"]}
     )
     official_tfr = pd.DataFrame({"subregion_id": ["S1", "S2"], "year": [2024, 2024], "tfr": [1.2, 1.1]})
+    groups = ["women_15_19", "women_20_24", "women_25_29", "women_30_34", "women_35_39", "women_40_44", "women_45_49"]
+    rates = [0.01, 0.04, 0.09, 0.08, 0.03, 0.006, 0.0004]
+    national_asfr = pd.DataFrame([{"year": y, "age_group": g, "asfr": r} for y in (2014, 2024)
+                                  for g, r in zip(groups, rates)])
+    county_women_age = pd.DataFrame([{"county_id": cid, "year": y, "age_group": g, "women": women24[key] / 7}
+                                     for key, cid in C.items() for y in (2014, 2024) for g in groups])
     return {
         "voivodeships": voivodeships, "counties": counties, "unit_map": unit_map, "variables": variables,
         "flags": flags, "observations": observations, "county_metrics": county_metrics,
         "county_typology": county_typology, "official_tfr": official_tfr,
+        "national_asfr": national_asfr, "county_women_age": county_women_age,
     }
 
 

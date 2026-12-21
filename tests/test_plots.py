@@ -136,3 +136,37 @@ def test_national_trend_marks_breaks_with_label(national):
 
 def test_distribution_ylabel_is_density(metrics_named):
     assert plots.plot_gfr_distribution(metrics_named).axes[0].get_ylabel() == "Density"
+
+
+def test_national_trend_shows_policy_events(national):
+    fig = plots.plot_national_trend(national, events={2016: "500+", 2020: "COVID-19"})
+    texts = [t.get_text() for ax in fig.axes for t in ax.texts]
+    assert "500+" in texts and "COVID-19" in texts
+
+
+def test_trend_plots_use_integer_year_ticks(national):
+    fig = plots.plot_national_trend(national[national["year"].between(2020, 2021)])
+    ticks = [t for t in fig.axes[1].get_xticks() if 2019 <= t <= 2022]
+    assert all(float(t).is_integer() for t in ticks)
+
+
+def test_births_decomposition_plot():
+    df = pd.DataFrame({"group": ["Poland", "Suburban ring"], "births_change_pct": [-37.0, -27.0],
+                       "share_women": [15.0, -5.0], "share_age_structure": [28.0, 20.0],
+                       "share_fertility": [57.0, 85.0]})
+    fig = plots.plot_births_decomposition(df, 2017, 2025)
+    assert "2017" in fig.axes[0].get_title() and "2025" in fig.axes[0].get_title()
+    assert len(fig.axes[0].patches) == 6          # 3 parts × 2 groups
+
+
+def test_small_multiples_reference_line_is_national_gfr(voiv_by_year, national):
+    fig = plots.plot_voiv_small_multiples(voiv_by_year, national)
+    grey = fig.axes[0].lines[0]                     # first line drawn = reference
+    assert list(grey.get_ydata()) == list(national.set_index("year").loc[grey.get_xdata(), "gfr"])
+    assert "Poland" in fig._suptitle.get_text()
+
+
+def test_validation_plot_can_show_standardised_measure(validation):
+    df = validation.assign(sfr=validation["gfr"] / 30)
+    fig = plots.plot_tfr_validation(df, rho=0.97, y="sfr")
+    assert "age-standardised" in fig.axes[0].get_title()
