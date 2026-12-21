@@ -66,3 +66,15 @@ def test_hidden_tool_directories_are_excluded(tmp_path):
     (tmp_path / "app.py").write_text("x")
     names = build_zip(tmp_path, tmp_path / "o.zip", ALLOWED_EXT)
     assert names == ["app.py"]
+
+
+def test_real_project_zip_contains_every_source_file(tmp_path):
+    from scripts.make_zip import ROOT
+
+    names = set(build_zip(ROOT, tmp_path / "project.zip", ALLOWED_EXT))
+    expected = {p.relative_to(ROOT).as_posix() for pattern in ("src/*.py", "sql/*.sql", "sql/queries/*.sql",
+                                                               "scripts/*.py", "notebooks/*.ipynb")
+                for p in ROOT.glob(pattern)}
+    assert expected <= names
+    assert {"app.py", "README.md", "requirements.txt"} <= names
+    assert not any(n.startswith(("data/", "figures/")) or n.endswith((".db", ".png", ".json")) for n in names)

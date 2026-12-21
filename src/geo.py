@@ -43,16 +43,20 @@ def values_by_teryt(metrics: pd.DataFrame, unit_map: pd.DataFrame) -> pd.DataFra
 
 
 def choropleth_figure(geojson: dict, values: pd.DataFrame, label: str,
-                      value_range: tuple[float, float] | None = None) -> "go.Figure | None":
+                      value_range: tuple[float, float] | None = None, given_names: dict[str, str] | None = None,
+                      diverging: bool = False, value_format: str = ".1f") -> "go.Figure | None":
     """Two-layer county map: every polygon grey underneath, counties with a value coloured on top.
 
     ``value_range`` fixes the colour scale (e.g. all counties of that year) so colours stay
-    comparable when filters change. Returns None when no county has a value (e.g. a series
-    that starts later), so the caller can show a message instead of a one-colour map.
+    comparable when filters change. ``given_names`` (TERYT → label) replaces the short names of the
+    borders file in the hover; ``diverging`` centres a red–blue scale on 0 (e.g. net migration).
+    Returns None when no county has a value (e.g. a series that starts later), so the caller
+    can show a message instead of a one-colour map.
     """
     import plotly.graph_objects as go
 
     names = {f["properties"][KEY_PROPERTY]: f["properties"].get("name", "") for f in geojson["features"]}
+    labels = {**names, **(given_names or {})}
     numeric = values.assign(value=pd.to_numeric(values["value"], errors="coerce")).dropna(subset=["value"])
     numeric = numeric[numeric["teryt"].isin(names)]   # e.g. a pre-2003 unit has no polygon on today's map
     if numeric.empty:
@@ -65,9 +69,10 @@ def choropleth_figure(geojson: dict, values: pd.DataFrame, label: str,
     zmin, zmax = value_range if value_range else (numeric["value"].min(), numeric["value"].max())
     data = go.Choropleth(
         locations=list(numeric["teryt"]), z=list(numeric["value"]), zmin=zmin, zmax=zmax,
-        text=[names.get(c, c) for c in numeric["teryt"]], colorscale="Blues",
+        text=[labels.get(c) or c for c in numeric["teryt"]],
+        colorscale="RdBu" if diverging else "Blues", zmid=0 if diverging else None,
         colorbar={"title": {"text": label}, "orientation": "h", "y": -0.08, "thickness": 14, "len": 0.6},
-        hovertemplate="<b>%{text}</b><br>" + label + ": %{z:.2f}<extra></extra>", **common)
+        hovertemplate="<b>%{text}</b><br>" + label + ": %{z:" + value_format + "}<extra></extra>", **common)
     fig = go.Figure([base, data])
     fig.update_geos(fitbounds="locations", visible=False)
     fig.update_layout(height=650, margin={"l": 0, "r": 0, "t": 10, "b": 40}, font={"size": 14})

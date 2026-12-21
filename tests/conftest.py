@@ -69,7 +69,8 @@ def fixture_tables() -> dict[str, pd.DataFrame]:
          "type": ["Prosperous, low fertility", "Resilient", "Struggling", "Prosperous & fertile"],
          "quality_grade": ["A", "A", "B", "A"]}
     )
-    official_tfr = pd.DataFrame({"subregion_id": ["S1", "S2"], "year": [2024, 2024], "tfr": [1.2, 1.1]})
+    official_tfr = pd.DataFrame({"subregion_id": ["S1", "S2", "PL"], "year": [2024, 2024, 2024],
+                                 "tfr": [1.2, 1.1, 1.15]})          # "PL" = Poland as a whole
     groups = ["women_15_19", "women_20_24", "women_25_29", "women_30_34", "women_35_39", "women_40_44", "women_45_49"]
     rates = [0.01, 0.04, 0.09, 0.08, 0.03, 0.006, 0.0004]
     national_asfr = pd.DataFrame([{"year": y, "age_group": g, "asfr": r} for y in (2014, 2024)

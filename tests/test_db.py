@@ -175,3 +175,12 @@ def test_ensure_database_rejects_a_download_that_is_not_a_database(tmp_path, mon
     with pytest.raises(ValueError):
         ensure_database(target, "http://example.invalid/project.db")
     assert not target.exists()                      # nothing half-written left behind
+
+
+
+def test_national_has_official_tfr_next_to_own_estimate(fixture_db):
+    from src.db import load_national
+
+    df = load_national(connect(fixture_db)).set_index("year")
+    assert df.loc[2024, "official_tfr"] == pytest.approx(1.15)
+    assert pd.isna(df.loc[2014, "official_tfr"])

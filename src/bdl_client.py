@@ -84,7 +84,10 @@ class BDLClient:
 
         url = f"{API_BASE}/{endpoint}"
         for attempt in range(len(self.backoff_s) + 1):
-            response = self.session.get(url, params=params, headers=self._headers(), timeout=60)
+            try:
+                response = self.session.get(url, params=params, headers=self._headers(), timeout=60)
+            except requests.RequestException as exc:    # no network, DNS failure, timeout ...
+                raise RequestFailed(f"Could not reach the BDL API ({endpoint}): {exc}") from exc
             if response.status_code in RETRY_STATUS:
                 if attempt == len(self.backoff_s):
                     if "quota" in self._error_text(response).lower():

@@ -95,7 +95,7 @@ CREATE TABLE county_typology (
     PRIMARY KEY (county_id, period)
 );
 
-CREATE TABLE official_tfr (              -- GUS total fertility rate, subregion level
+CREATE TABLE official_tfr (              -- GUS total fertility rate: 73 subregions + 'PL' (Poland)
     subregion_id TEXT    NOT NULL,
     year         INTEGER NOT NULL,
     tfr          REAL,

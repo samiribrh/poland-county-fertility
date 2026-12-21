@@ -75,3 +75,14 @@ def test_choropleth_fixed_colour_range_and_readable_hover():
     assert (data.zmin, data.zmax) == (15.0, 45.0)
     assert data.colorbar.orientation == "h"
     assert list(data.text) == ["1201"]            # name from the borders file, shown in the hover
+
+
+def test_choropleth_uses_given_names_and_diverging_scale():
+    from src.geo import choropleth_figure
+
+    values = pd.DataFrame({"teryt": ["1201", "1202"], "value": [-3.0, 5.0]})
+    fig = choropleth_figure(tiny_geojson(["1201", "1202"]), values, "Net migration",
+                            given_names={"1201": "Powiat bocheński (Małopolskie)"}, diverging=True)
+    data = fig.data[1]
+    assert list(data.text) == ["Powiat bocheński (Małopolskie)", "1202"]
+    assert data.zmid == 0

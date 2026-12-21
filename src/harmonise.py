@@ -126,9 +126,9 @@ def detect_splits(obs: pd.DataFrame, years: list[int]) -> pd.DataFrame:
             log.warning("Unit %s (%s) changes in the period but no partner county found", uid, names[uid])
             continue
         if kind == "split":
-            reason = f"split {change_year}: merged into {names[partner]}"
+            reason = f"split off in {change_year}; counted with {names[partner]} in all years"
         else:
-            reason = f"merged {change_year}: absorbed by {names[partner]}"
+            reason = f"merged into {names[partner]} in {change_year}; counted with it in all years"
         mapping[uid] = (partner, reason, change_year)
         log.info("Harmonisation: %s → %s", names[uid], names[partner])
 

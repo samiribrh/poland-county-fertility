@@ -51,14 +51,14 @@ COUNTY_LEVEL: int = 5      # counties (powiaty)
 # short_name -> BDL variable id. Verified IDs carry a comment.
 # Coverage = years with county values, checked 2026-12-20 (scripts/00_find_variables.py).
 VARIABLES: dict[str, int] = {
-    "births": 59,                 # live births, total (P1873); 2002-2024
-    "population": 72305,          # population, total (P2137); 2002-2024
-    "wage_index": 64429,          # avg gross wage, Poland = 100 (P2497); 2002-2024, 2 confidential
-    "unemployment": 461691,       # registered unemployment rate, December (P3559); 2011-2024 only
-    "dwellings_per_1000": 747060, # dwellings completed per 1000 pop. (P3820); 2002-2024
+    "births": 59,                 # live births, total (P1873); 2002-2025
+    "population": 72305,          # population, total (P2137); 2002-2025
+    "wage_index": 64429,          # avg gross wage, Poland = 100 (P2497); 2002-2025, 2 confidential
+    "unemployment": 461691,       # registered unemployment rate, December (P3559); 2011-2025 only
+    "dwellings_per_1000": 747060, # dwellings completed per 1000 pop. (P3820); 2002-2025
                                   #   (old id 148156 ends 2017; identical in overlap, max diff 0.05)
-    "net_migration": 1365239,     # total net migration per 1000 (P1350); 2003-2024, 2015 confidential
-    "urban_share": 1725015,       # urbanisation rate, % (P2425); 2010-2024, rural counties = 0
+    "net_migration": 1365239,     # total net migration per 1000 (P1350); 2003-2025, 2015 confidential
+    "urban_share": 1725015,       # urbanisation rate, % (P2425); 2010-2025, rural counties = 0
 }
 
 # A series published under different IDs over time: (id, first_year, last_year).
@@ -67,7 +67,7 @@ STITCHED_VARIABLES: dict[str, list[tuple[int, int, int]]] = {
     "nursery_places_per_1000": [(745255, 2014, 2021), (1649860, 2022, 2025)],
 }
 
-# Women by 5-year age group (subject P2137, sex = females); 2002-2024.
+# Women by 5-year age group (subject P2137, sex = females); 2002-2025.
 WOMEN_AGE_VARIABLES: dict[str, int] = {
     "women_15_19": 72299, "women_20_24": 47738, "women_25_29": 47696, "women_30_34": 47695,
     "women_35_39": 47716, "women_40_44": 47698, "women_45_49": 47727,
@@ -118,7 +118,7 @@ MOTHER_AGE_VARIABLES: dict[str, int] = {
     "50 and more": 59854,
 }
 
-# Official total fertility rate ("fertility", P2346), subregion level only; used 2002-2024.
+# Official total fertility rate ("fertility", P2346): 73 subregions (validation) and Poland; 2002-2025.
 TFR_VARIABLE: int | None = 59049
 
 # Variables that are counts of people/events: when two units are merged

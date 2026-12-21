@@ -71,7 +71,7 @@ def rebasing_effect(women: pd.Series, year: int = 2020, window: int = 3) -> floa
     = (change into ``year``) − (mean yearly change in the ``window`` years before and after).
     A negative value means the census cut the county's population of women aged 15–49.
     """
-    change = women.sort_index().pct_change() * 100
+    change = women.sort_index().pct_change(fill_method=None) * 100
     around = [y for y in range(year - window, year + window + 1) if y != year and y in change.index]
     trend = change.loc[around].mean()
     return float(change.loc[year] - trend)

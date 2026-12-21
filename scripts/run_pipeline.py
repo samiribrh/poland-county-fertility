@@ -4,7 +4,7 @@ Usage:
     python scripts/run_pipeline.py            # uses cached API responses where available
     python scripts/run_pipeline.py --refresh  # deletes the cache and downloads everything again
 
-Needs a BDL API key in .env (BDL_API_KEY=...). See README.
+A BDL API key in .env (BDL_API_KEY=...) is optional but avoids the anonymous request limit. See README.
 """
 
 from __future__ import annotations
@@ -47,7 +47,7 @@ from src.transform import clean_observations, flatten, missing_report
 log = logging.getLogger("pipeline")
 
 QUALITY_KEY_VARS = ["births", "population", "women_15_19", "wage_index", "net_migration"]
-DECOMPOSITION_START = 2017             # peak year of births before the decline
+DECOMPOSITION_START = 2020             # first year on the 2021-census population base
 VARIABLE_INFO = {  # short_name -> (description, unit, theme)
     "births": ("Live births", "persons", "fertility"),
     "population": ("Population, total", "persons", "population"),
@@ -106,7 +106,7 @@ def main(refresh: bool = False) -> None:
         raw = extract_all(client)
 
     with step("flatten + flag policy"):
-        series = [k for k in raw if not k.startswith("units_") and k not in ("tfr", "mother_age")]
+        series = [k for k in raw if not k.startswith("units_") and k not in ("tfr", "tfr_national", "mother_age")]
         obs = clean_observations(pd.concat([flatten(raw[k], k) for k in series], ignore_index=True))
         log.info("observations: %d rows, %d units, %d variables",
                  len(obs), obs["unit_id"].nunique(), obs["variable"].nunique())
@@ -189,7 +189,8 @@ def main(refresh: bool = False) -> None:
             "flag_id": obs["flag"],
         })
         tfr = clean_observations(flatten(raw["tfr"], "tfr"))
-        official_tfr = tfr.rename(columns={"unit_id": "subregion_id", "value_clean": "tfr"})[
+        tfr_pl = clean_observations(flatten(raw["tfr_national"], "tfr")).assign(unit_id="PL")
+        official_tfr = pd.concat([tfr, tfr_pl]).rename(columns={"unit_id": "subregion_id", "value_clean": "tfr"})[
             ["subregion_id", "year", "tfr"]]
         asfr_long = asfr.reset_index().melt(id_vars="year", var_name="age_group", value_name="asfr")
         conn = connect(DB_PATH)
@@ -259,8 +260,8 @@ def main(refresh: bool = False) -> None:
             }
             plots.save_all(figs, FIG_DIR)
             last = national.set_index("year").loc[LAST_YEAR]
-            log.info("national %s: births=%.0f, GFR=%.2f, TFR=%.3f", LAST_YEAR, last["births"], last["gfr"],
-                     last["tfr"])
+            log.info("national %s: births=%.0f, GFR=%.2f, TFR (own estimate)=%.3f, TFR (GUS)=%.3f", LAST_YEAR,
+                     last["births"], last["gfr"], last["tfr"], last["official_tfr"])
         finally:
             conn.close()
 

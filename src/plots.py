@@ -1,4 +1,4 @@
-"""The eight static analysis plots (Seaborn/Matplotlib). Each function returns a Figure.
+"""The nine static analysis plots (Seaborn/Matplotlib). Each function returns a Figure.
 
 Colour rules: one blue for a single series; blue/orange for two groups
 (categorical slots 1-2, always in that order); a blue–grey–red diverging map for
@@ -172,6 +172,8 @@ def plot_wage_vs_gfr(metrics_typed: pd.DataFrame, year: int, x: str = "wage_inde
     fig, ax = plt.subplots(figsize=(8, 5))
     for county_type, color in TYPE_COLORS.items():
         part = df[df["county_type"] == county_type]
+        if part.empty:
+            continue
         ax.scatter(part[x], part["gfr"], s=28, color=color, alpha=0.75,
                    edgecolor="white", linewidth=0.8, label=f"{county_type} counties")
     if len(df) >= 2:
@@ -236,7 +238,7 @@ def plot_births_decomposition(decomposition: pd.DataFrame, y0: int, y1: int) -> 
              ("share_fertility", "Lower fertility", BLUE)]
     df = decomposition.iloc[::-1]
     labels = [f"{g}  ({c:+.0f}% births)" for g, c in zip(df["group"], df["births_change_pct"])]
-    fig, ax = plt.subplots(figsize=(8.5, 0.6 * len(df) + 1.8))
+    fig, ax = plt.subplots(figsize=(8.5, 0.6 * len(df) + 2.2))
     left_pos = pd.Series(0.0, index=df.index)
     left_neg = pd.Series(0.0, index=df.index)
     for col, label, color in parts:
@@ -248,7 +250,7 @@ def plot_births_decomposition(decomposition: pd.DataFrame, y0: int, y1: int) -> 
     ax.axvline(0, color=INK_2, linewidth=0.8)
     ax.set(xlabel="Share of the change in births (%)", ylabel="")
     ax.set_title(f"Why births changed, {y0}–{y1}: women, age structure, fertility")
-    ax.legend(frameon=False, loc="upper center", bbox_to_anchor=(0.5, -0.18), ncol=3)
+    ax.legend(frameon=False, loc="upper center", bbox_to_anchor=(0.5, -0.28), ncol=3)
     fig.tight_layout()
     return fig
 

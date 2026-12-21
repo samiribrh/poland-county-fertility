@@ -176,3 +176,11 @@ def test_polish_sort_puts_s_words_before_s_acute():
     names = ["Powiat świdnicki", "Powiat szydłowiecki", "Powiat sztumski", "Powiat łowicki", "Powiat lubański"]
     assert sorted(names, key=plots.polish_sort_key) == [
         "Powiat lubański", "Powiat łowicki", "Powiat sztumski", "Powiat szydłowiecki", "Powiat świdnicki"]
+
+
+
+def test_scatter_legend_only_lists_present_types(metrics_named):
+    cities = metrics_named[metrics_named["county_type"] == "city"]
+    fig = plots.plot_wage_vs_gfr(cities, 2024)
+    labels = [t.get_text() for t in fig.axes[0].get_legend().get_texts()]
+    assert "land counties" not in labels

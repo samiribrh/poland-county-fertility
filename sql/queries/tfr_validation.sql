@@ -6,7 +6,7 @@ WITH sub AS (
            SUM(m.births) / SUM(m.expected_births)      AS sfr
     FROM county_metrics AS m
     JOIN counties       AS c ON c.county_id = m.county_id
-    WHERE m.births IS NOT NULL AND m.women_15_49 IS NOT NULL
+    WHERE m.births IS NOT NULL AND m.women_15_49 IS NOT NULL AND m.expected_births IS NOT NULL
     GROUP BY c.subregion_id, m.year
 )
 SELECT sub.subregion_id, sub.year, ROUND(sub.gfr, 2) AS gfr, ROUND(sub.sfr, 4) AS sfr, t.tfr

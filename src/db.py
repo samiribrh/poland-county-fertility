@@ -103,7 +103,9 @@ SELECT year,
        SUM(women_15_49)                           AS women_15_49,
        1000.0 * SUM(births) / SUM(women_15_49)    AS gfr,
        1000.0 * SUM(births) / SUM(population)     AS crude_birth_rate,
-       (SELECT 5 * SUM(a.asfr) FROM national_asfr AS a WHERE a.year = county_metrics.year) AS tfr
+       (SELECT 5 * SUM(a.asfr) FROM national_asfr AS a WHERE a.year = county_metrics.year) AS tfr,
+       (SELECT t.tfr FROM official_tfr AS t
+        WHERE t.subregion_id = 'PL' AND t.year = county_metrics.year)                  AS official_tfr
 FROM county_metrics
 WHERE births IS NOT NULL AND women_15_49 IS NOT NULL AND population IS NOT NULL
 GROUP BY year

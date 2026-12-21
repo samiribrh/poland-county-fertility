@@ -65,6 +65,7 @@ def extract_all(client: BDLClient) -> dict[str, list[dict]]:
     if TFR_VARIABLE is not None:
         log.info("Fetching official TFR (variable %s)", TFR_VARIABLE)
         raw["tfr"] = extract_variable(client, TFR_VARIABLE, SUBREGION_LEVEL, YEARS)
+        raw["tfr_national"] = extract_variable(client, TFR_VARIABLE, NATIONAL_LEVEL, YEARS)
     log.info("Fetching national births by single age of mother (%d series)", len(MOTHER_AGE_VARIABLES))
     raw["mother_age"] = {label: extract_variable(client, var_id, NATIONAL_LEVEL, YEARS)
                          for label, var_id in MOTHER_AGE_VARIABLES.items()}

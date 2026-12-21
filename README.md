@@ -11,7 +11,7 @@ Individual project: *Python and SQL: intro* (WNE UW, winter 2026/27), Samir Ibra
 
 ## 1. Problem
 
-Poland's total fertility rate fell to **1.08 children per woman in 2025**, among the lowest in Europe (2.1 keeps a population stable). This project asks:
+Poland's total fertility rate fell to **1.07 children per woman in 2025** (GUS; our own estimate from age-specific rates: 1.08), among the lowest in Europe. A rate of 2.1 keeps a population stable. This project asks:
 
 > **Across Poland's 379 counties, where is fertility holding up or collapsing, and which local labour-market, income, housing, childcare and migration conditions are *associated* with it?**
 
@@ -47,7 +47,7 @@ Data © GUS (Statistics Poland), Bank Danych Lokalnych, reused with attribution.
 | Net migration per 1000 population | 1365239 | county | 2003–2025 (2015 confidential) |
 | Urbanisation rate (%) | 1725015 | county | 2010–2025 |
 | Nursery + children's-club places per 1000 children under 3 | 745255 (2014–2021) + 1649860 (2022–2025), **stitched** | county | 2014–2025 |
-| Official total fertility rate (validation only) | 59049 | 73 subregions | 2002–2025 |
+| Official total fertility rate (validation; national value for comparison) | 59049 | 73 subregions + Poland | 2002–2025 |
 
 The submission zip contains no data files. The pipeline downloads everything; the dashboard downloads the published database (see §3).
 
@@ -161,7 +161,7 @@ erDiagram
 | `county_women_age` | (county_id, year, age_group) → counties | women by 5-year age group (long format) |
 | `county_typology` | (county_id, period) → counties | county type and data-quality grade |
 | `national_asfr` | (year, age_group) | national age-specific fertility rates |
-| `official_tfr` | (subregion_id, year) | GUS total fertility rate; joined to `counties.subregion_id` (no foreign key: subregions have no own table) |
+| `official_tfr` | (subregion_id, year) | GUS total fertility rate for the 73 subregions (joined to `counties.subregion_id`; no foreign key, subregions have no own table) and for Poland (`subregion_id = 'PL'`) |
 
 The stitched nursery series is stored under its current id (1649860).
 
@@ -174,34 +174,38 @@ The stitched nursery series is stored under its current id (1649860).
 - **Territorial harmonisation:** Wałbrzych was a city county until 2002, part of Powiat wałbrzyski in 2003–2012, and a city county again from 2013. Both city units are merged into the land county for all years, so this change causes no fake ×3 / −⅔ trend break. Municipality transfers are flagged; see Limitations.
 - **Rates of groups are never averages of rates:** voivodeship, national, area-type and subregion GFR = total births / total women; SFR = total births / total expected births.
 - **Complete years only:** voivodeship, area-type and national totals use only years in which every county has data (`HAVING COUNT(*) = number of counties`).
-- **Age standardisation** (indirect): national age-specific rates from GUS births by single age of mother. Validation against the official TFR of the 73 subregions gives a Spearman ρ of **0.96–1.00** in every year for SFR, against 0.99 → 0.80 for the crude GFR.
-- **Census rebasing:** in 2020 GUS re-based population on the 2021 census. This changed women 15–49 by **−9% to +14%** beyond trend in single counties (big cities up, emigration areas down). The county types therefore compare **2020–22 with 2023–25** on one population base.
+- **Age standardisation** (indirect): national age-specific rates from GUS births by single age of mother. Validation against the official TFR of the 73 subregions gives a Spearman ρ of **0.96–0.995** in every year for SFR, against 0.99 → 0.80 (lowest 0.75) for the crude GFR. Our national TFR uses end-of-year numbers of women and runs about 0.015 above the official value (2025: 1.082 vs 1.068).
+- **Census rebasing:** in 2020 GUS re-based population on the 2021 census. This changed women 15–49 by **−9% to +14%** beyond trend in single counties (big cities up, emigration areas down). Area-type and city/land comparisons of change, the area decomposition and the county types therefore use **2020 onward**, on one population base.
 - **County types** (`src/logic.py`):
-  - *Faster decline* when pooled SFR fell more than 10 pp more than Poland's.
+  - *Faster decline* when the county's pooled SFR (fertility relative to Poland) fell by more than 10%.
   - Otherwise wage above/below the **median county** × SFR above/below the median county. With the national wage index of 100, only 29 of 379 counties would count as above average.
   - The wage index is workplace-based.
 - **Area types** (`src/areas.py`):
   - The metro cores are the city counties of the 18 regional capitals plus Gdynia and Sopot (Tricity).
   - A suburban ring county is a land county sharing a border with one of them, found from shared boundary points in the borders file.
+  - In the Silesian conurbation Katowice's neighbours are mostly city counties, so they count as *Other city*.
 - **Duplicated names:** 10 county names exist twice (e.g. Powiat bielski in Podlaskie and Śląskie), so counties are identified as "name (voivodeship)".
 
 ## 8. Key findings
 
-1. **Births fell 41% in eight years** (402k in 2017 → 238k in 2025); the TFR fell from 1.48 to 1.08.
-2. **About half of the fall in births is demography, half is behaviour.** Of the fall:
+1. **Births fell 41% in eight years** (402k in 2017 → 238k in 2025). Our TFR estimate fell from 1.48 to 1.08 children per woman (official GUS: 1.45 → 1.07).
+2. **About half of the fall in births is demography, half is behaviour.** Of the fall 2017–2025:
    - 13% comes from fewer women aged 15–49
    - 32% from their older age structure (the 1980s baby boom leaving its 30s)
    - 54% from lower fertility
-3. **Births hold up in the suburban rings of the regional capitals** (−33% vs −44% in the periphery). The rings gain women *and* their age-adjusted fertility rose relative to Poland (SFR 1.08 → 1.12). The periphery's fertility kept pace with Poland; it loses births mainly through fewer and older women.
-4. **The rural fertility advantage shrank but did not vanish.** Age-adjusted, land counties went from 42% above cities (2002) to about 7% above (2025). The crude GFR (28.1 vs 28.4) hides this.
-5. **Growth goes with births.** New housing (r ≈ +0.43) and in-migration (r ≈ +0.37) are associated with higher age-adjusted fertility, even after controlling for urbanisation and age structure. This is consistent with family-forming couples moving to growing counties. The wage level shows no simple cross-county association, and the nursery association disappears once urbanisation is controlled for.
-6. **Measurement matters.** The crude GFR's agreement with the official TFR fell from 0.99 to 0.80; the age-standardised measure stays at about 0.98.
+
+   On one census population base (2020–2025), lower fertility is 62%, and it is the largest part in every area type.
+3. **Births hold up in the suburban rings of the regional capitals.** Since 2020, births fell 27% there, against 30% in the metro cores, 36% in the periphery and 37% in other cities. The rings kept their women *and* their age-adjusted fertility rose relative to Poland (SFR 1.07 → 1.12); the periphery's slipped (1.02 → 1.00). The highest SFR in 2025 is in Powiat kartuski (ring of Gdańsk, 1.49).
+4. **Land counties keep higher age-adjusted fertility than cities**: 7–9% higher on the 2021-census base, although the crude GFR shows them level (28.1 vs 28.4). Across census rebasings the comparison is unreliable, so no long-run trend is claimed.
+5. **Growth goes with births.** New housing (r ≈ +0.43) and in-migration (r ≈ +0.37) are associated with higher age-adjusted fertility. This holds after controlling for urbanisation and age structure, and also in the census year 2021 (both ≈ +0.32). It is consistent with family-forming couples moving to growing counties, possibly reinforced by registration lag. The wage level shows no simple cross-county association, and the nursery association disappears once urbanisation is controlled for.
+6. **Measurement matters.** The crude GFR's agreement with the official TFR fell from 0.99 to 0.80; the age-standardised measure stays between 0.96 and 0.995.
 
 ## 9. Limitations
 
 - **Ecological data:** county-level associations do not describe individual behaviour.
 - **Confounding and reverse causality:** urbanisation, age structure, migration and housing are intertwined. Nothing here is causal, and the policy dates on the trend charts (500+ 2016/2019, COVID-19, 800+ 2024) are timing markers only.
-- **Census rebasing** (2010, 2020) changes denominators by up to ±14% in single counties; changes are compared within one census base where it matters.
+- **Census rebasing** (2010, 2020) changes denominators by −9% to +14% in single counties; changes are compared within one census base where it matters.
+- **Registration lag:** between censuses, the registered population of fast-growing counties lags behind real arrivals, while births are registered at once. This can overstate SFR in growing counties, which bears on the housing and migration associations.
 - **Border changes:** whole-county splits (Wałbrzych) are harmonised. **Municipality transfers** are flagged, not harmonised: Zielona Góra 2015 (detected: women 15–49 jump >10%), plus smaller ones such as Opole 2017 and repeated Rzeszów annexations.
 - **Indirect standardisation** applies national age-specific rates to every county; differences in the timing of births within age groups are not captured.
 - **Series breaks:** nursery data is stitched from two GUS series (definition change 2022); unemployment exists from 2011, urbanisation from 2010.

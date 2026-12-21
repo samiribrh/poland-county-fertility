@@ -118,3 +118,17 @@ def test_http_error_is_raised_and_never_cached(tmp_path):
         client.get("data/by-variable/1", {})
     assert list(tmp_path.iterdir()) == []
     assert issubclass(RequestFailed, BDLError) and issubclass(QuotaExceeded, BDLError)
+
+
+def test_network_error_becomes_request_failed(tmp_path):
+    import requests
+
+    from src.bdl_client import RequestFailed
+
+    class Offline:
+        def get(self, *args, **kwargs):
+            raise requests.ConnectionError("no network")
+
+    client = BDLClient(api_key=None, cache_dir=tmp_path, session=Offline(), pause_s=0)
+    with pytest.raises(RequestFailed, match="no network"):
+        client.get("units", {})
