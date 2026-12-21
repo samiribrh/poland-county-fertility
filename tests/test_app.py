@@ -38,5 +38,5 @@ def test_app_empty_filter_shows_info(app):
 
 
 def test_county_profile_switches_county(app):
-    app.selectbox(key="profile_county").set_value("Powiat bocheński (Małopolskie)").run()
+    app.selectbox(key="profile_county").set_value("bocheński (Małopolskie)").run()
     assert not app.exception

@@ -59,3 +59,26 @@ def build_county_metrics(obs_h: pd.DataFrame, asfr: pd.DataFrame | None = None) 
     else:
         wide[["expected_births", "sfr", "tfr_std"]] = np.nan
     return wide[METRIC_COLUMNS]
+
+
+def partial_corr(df: pd.DataFrame, x: str, y: str, controls: list[str]) -> float:
+    """Correlation of x and y after removing the linear influence of ``controls`` from both.
+
+    Each variable is regressed on the controls (least squares with NumPy); the
+    residuals — the part the controls cannot explain — are then correlated.
+    """
+    d = df[[x, y] + controls].dropna()
+    design = np.column_stack([np.ones(len(d))] + [d[c].to_numpy() for c in controls])
+
+    def residual(col: str) -> np.ndarray:
+        coefficients = np.linalg.lstsq(design, d[col].to_numpy(), rcond=None)[0]
+        return d[col].to_numpy() - design @ coefficients
+
+    return float(np.corrcoef(residual(x), residual(y))[0, 1])
+
+
+def association_table(df: pd.DataFrame, variables: list[str], controls: list[str], y: str = "sfr") -> pd.DataFrame:
+    """For each variable: its correlation with ``y`` (raw) and the partial correlation given ``controls``."""
+    rows = {v: {"raw": df[[v, y]].corr().iloc[0, 1], "controlled": partial_corr(df, v, y, controls)}
+            for v in variables}
+    return pd.DataFrame.from_dict(rows, orient="index")

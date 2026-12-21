@@ -86,3 +86,11 @@ def test_choropleth_uses_given_names_and_diverging_scale():
     data = fig.data[1]
     assert list(data.text) == ["Powiat bocheński (Małopolskie)", "1202"]
     assert data.zmid == 0
+
+
+def test_choropleth_diverging_scale_centred_on_given_value():
+    from src.geo import choropleth_figure
+
+    values = pd.DataFrame({"teryt": ["1201", "1202"], "value": [0.8, 1.3]})
+    fig = choropleth_figure(tiny_geojson(["1201", "1202"]), values, "SFR", diverging=True, centre=1.0)
+    assert fig.data[1].zmid == 1.0

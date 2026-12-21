@@ -35,12 +35,12 @@ from src.config import (
     POLICY_EVENTS, PROCESSED_DIR, RAW_DIR, ROOT, STITCHED_VARIABLES, TYPOLOGY, VARIABLES, WOMEN_AGE_VARIABLES,
     YEARS,
 )
-from src.db import connect, create_schema, load_national, load_tables, run_query
+from src.db import connect, create_schema, load_metrics_named, load_national, load_tables, run_query
 from src.extract import extract_all
-from src.geo import load_geojson
+from src.geo import load_geojson, values_by_teryt
 from src.harmonise import build_unit_tables, detect_splits, harmonise
 from src.logic import classify_all, detect_anomalies, grade_data_quality
-from src.metrics import build_county_metrics
+from src.metrics import association_table, build_county_metrics
 from src.standardise import AGE_GROUPS, decompose_from_tables, national_asfr
 from src.transform import clean_observations, flatten, missing_report
 
@@ -48,6 +48,8 @@ log = logging.getLogger("pipeline")
 
 QUALITY_KEY_VARS = ["births", "population", "women_15_19", "wage_index", "net_migration"]
 DECOMPOSITION_START = 2020             # first year on the 2021-census population base
+ASSOCIATION_VARIABLES = ["dwellings_per_1000", "net_migration", "unemployment", "wage_index",
+                         "nursery_places_per_100"]
 VARIABLE_INFO = {  # short_name -> (description, unit, theme)
     "births": ("Live births", "persons", "fertility"),
     "population": ("Population, total", "persons", "population"),
@@ -240,23 +242,34 @@ def main(refresh: bool = False) -> None:
                      decomposition.round(1).to_string(index=False))
 
             national = load_national(conn)
-            named = (metrics.merge(counties[["county_id", "name", "voiv_id", "county_type"]], on="county_id")
-                     .merge(voivodeships.rename(columns={"name": "voivodeship"}), on="voiv_id")
-                     .merge(typology[["county_id", "type"]], on="county_id", how="left"))
+            named = load_metrics_named(conn)
+            final = named[named["year"] == LAST_YEAR]
+            young = (women_age[women_age["year"] == LAST_YEAR]
+                     .pivot_table(index="county_id", columns="age_group", values="women"))
+            final = final.merge(((young["women_25_29"] + young["women_30_34"]) / young.sum(axis=1))
+                                .rename("share_25_34"), left_on="county_id", right_index=True)
+            associations = association_table(final, ASSOCIATION_VARIABLES, ["urban_share", "share_25_34"])
+            associations.index = [plots.LABELS[v].split(" (")[0] for v in associations.index]
+            log.info("associations with SFR %s (raw / controlled):\n%s", LAST_YEAR, associations.round(2))
+            map_values = values_by_teryt(final[["county_id", "sfr"]].rename(columns={"sfr": "value"}),
+                                         unit_map.rename(columns={"original_unit_id": "original_unit_id"}))
             figs = {
-                "01_gfr_distribution": plots.plot_gfr_distribution(metrics, (2014, LAST_YEAR)),
-                "02_gfr_by_voivodeship": plots.plot_gfr_by_voivodeship(named, LAST_YEAR),
-                "03_city_vs_land": plots.plot_city_vs_land(named, LAST_YEAR),
+                "01_sfr_distribution": plots.plot_distribution(named, (2014, LAST_YEAR)),
+                "02_sfr_by_voivodeship": plots.plot_by_voivodeship(named, LAST_YEAR),
+                "03_area_types": plots.plot_area_type_trends(run_query(conn, "area_type_trend"),
+                                                             list(CENSUS_REBASING_YEARS[-1:])),
                 "04_national_trend": plots.plot_national_trend(
-                    national, list(CENSUS_REBASING_YEARS), "census rebasing", POLICY_EVENTS,
-                    rate_col="tfr", rate_label="TFR (children per woman)"),
-                "05_voiv_small_multiples": plots.plot_voiv_small_multiples(
-                    run_query(conn, "voiv_gfr_by_year"), national),
-                "06_wage_vs_gfr": plots.plot_wage_vs_gfr(named, LAST_YEAR),
-                "07_correlation": plots.plot_correlation_heatmap(metrics, LAST_YEAR),
-                "08_tfr_validation": plots.plot_tfr_validation(latest, rho[latest["year"].max()][1], y="sfr"),
+                    national, list(CENSUS_REBASING_YEARS), "census rebasing", POLICY_EVENTS),
+                "05_voiv_relative_to_poland": plots.plot_voiv_small_multiples(run_query(conn, "voiv_gfr_by_year")),
+                "06_dwellings_vs_sfr": plots.plot_relationship(named, LAST_YEAR, x="dwellings_per_1000"),
+                "07_associations": plots.plot_associations(associations, LAST_YEAR),
+                "08_validation": plots.plot_validation(validation),
                 "09_births_decomposition": plots.plot_births_decomposition(decomposition, DECOMPOSITION_START,
                                                                            LAST_YEAR),
+                "10_sfr_map": plots.plot_county_map(
+                    borders, map_values, "Age-standardised fertility (SFR, Poland = 1)",
+                    f"Fertility relative to Poland, {LAST_YEAR}: high around Warsaw–Siedlce, Poznań, southern "
+                    "Małopolska and Kashubia;\nlow in the west, the north and the far south-east", center=1.0),
             }
             plots.save_all(figs, FIG_DIR)
             last = national.set_index("year").loc[LAST_YEAR]

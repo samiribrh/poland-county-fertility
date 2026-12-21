@@ -106,6 +106,16 @@ def classify_all(metrics: pd.DataFrame, start: Window = Window(2020, 2022),
     return pd.DataFrame(rows, columns=["county_id", "period", "type"])
 
 
+def poisson_z(observed: float, expected: float) -> float:
+    """How unusual is a births count? z = (observed − expected) / √expected (Poisson approximation).
+
+    |z| > 1.96 is rarer than 5% if births varied only by chance; NaN when nothing is expected.
+    """
+    if expected is None or expected <= 0 or math.isnan(expected):
+        return math.nan
+    return (observed - expected) / math.sqrt(expected)
+
+
 def grade_data_quality(obs_clean: pd.DataFrame, county_id: str, key_vars: list[str],
                        mean_births: float | None = None) -> str:
     """Grade A/B/C by the share of (variable, year) values that are missing.

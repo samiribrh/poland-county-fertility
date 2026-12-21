@@ -44,12 +44,12 @@ def values_by_teryt(metrics: pd.DataFrame, unit_map: pd.DataFrame) -> pd.DataFra
 
 def choropleth_figure(geojson: dict, values: pd.DataFrame, label: str,
                       value_range: tuple[float, float] | None = None, given_names: dict[str, str] | None = None,
-                      diverging: bool = False, value_format: str = ".1f") -> "go.Figure | None":
+                      diverging: bool = False, value_format: str = ".1f", centre: float = 0.0) -> "go.Figure | None":
     """Two-layer county map: every polygon grey underneath, counties with a value coloured on top.
 
     ``value_range`` fixes the colour scale (e.g. all counties of that year) so colours stay
     comparable when filters change. ``given_names`` (TERYT → label) replaces the short names of the
-    borders file in the hover; ``diverging`` centres a red–blue scale on 0 (e.g. net migration).
+    borders file in the hover; ``diverging`` centres a red–blue scale on ``centre`` (1.0 for SFR, 0 for a change).
     Returns None when no county has a value (e.g. a series that starts later), so the caller
     can show a message instead of a one-colour map.
     """
@@ -70,7 +70,7 @@ def choropleth_figure(geojson: dict, values: pd.DataFrame, label: str,
     data = go.Choropleth(
         locations=list(numeric["teryt"]), z=list(numeric["value"]), zmin=zmin, zmax=zmax,
         text=[labels.get(c) or c for c in numeric["teryt"]],
-        colorscale="RdBu" if diverging else "Blues", zmid=0 if diverging else None,
+        colorscale="RdBu" if diverging else "Blues", zmid=centre if diverging else None,
         colorbar={"title": {"text": label}, "orientation": "h", "y": -0.08, "thickness": 14, "len": 0.6},
         hovertemplate="<b>%{text}</b><br>" + label + ": %{z:" + value_format + "}<extra></extra>", **common)
     fig = go.Figure([base, data])

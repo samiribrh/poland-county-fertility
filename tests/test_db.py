@@ -30,7 +30,7 @@ def test_fk_enforced(fixture_db):
 
 def test_top_bottom_has_voivodeship_name(fixture_db):
     df = run_query(connect(fixture_db), "top_bottom_counties", {"year": 2024, "n": 2})
-    assert {"county_name", "voivodeship", "gfr", "group_label"} <= set(df.columns)
+    assert {"county_name", "voivodeship", "gfr", "sfr", "births", "area_type", "group_label"} <= set(df.columns)
     top = df[df["group_label"] == "top"].sort_values("gfr", ascending=False)
     assert top.iloc[0]["county_name"] == "City with powiat status Wrocław"   # gfr 50
     assert top.iloc[0]["voivodeship"] == "Dolnośląskie"
@@ -184,3 +184,10 @@ def test_national_has_official_tfr_next_to_own_estimate(fixture_db):
     df = load_national(connect(fixture_db)).set_index("year")
     assert df.loc[2024, "official_tfr"] == pytest.approx(1.15)
     assert pd.isna(df.loc[2014, "official_tfr"])
+
+
+
+def test_voiv_by_year_has_pooled_sfr(fixture_db):
+    df = run_query(connect(fixture_db), "voiv_gfr_by_year")
+    row = df[(df["voivodeship"] == "Małopolskie") & (df["year"] == 2024)].iloc[0]
+    assert row["sfr"] == pytest.approx((8000 + 900) / ((200000 + 20000) * 0.04))

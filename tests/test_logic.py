@@ -148,3 +148,11 @@ def test_classify_all_age_standardised_uses_expected_births():
     out = classify_all(pd.DataFrame(rows), start=Window(2020, 2022), end=Window(2023, 2025)).set_index("county_id")
     assert out.loc["B", "type"] == "Lower wage, higher fertility"
     assert out.loc["A", "type"] == "Higher wage, lower fertility"
+
+
+
+def test_poisson_z_compares_observed_with_expected_births():
+    from src.logic import poisson_z
+
+    assert poisson_z(observed=80.0, expected=100.0) == pytest.approx(-2.0)
+    assert math.isnan(poisson_z(observed=5.0, expected=0.0))

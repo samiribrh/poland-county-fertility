@@ -2,6 +2,8 @@
 
 import math
 
+import numpy as np
+
 import pandas as pd
 import pytest
 
@@ -68,3 +70,22 @@ def test_build_metrics_adds_age_standardised_rates():
 def test_build_metrics_without_asfr_has_nan_sfr():
     m = build_county_metrics(pd.DataFrame(harmonised("A", 2024, {"births": 1.0, **{w: 1.0 for w in WOMEN}})))
     assert m["sfr"].isna().all()
+
+
+def test_partial_corr_removes_a_confounder():
+    from src.metrics import partial_corr
+
+    rng = np.random.default_rng(1)
+    z = rng.normal(size=500)                         # confounder
+    df = pd.DataFrame({"z": z, "x": z + rng.normal(scale=0.3, size=500), "y": z + rng.normal(scale=0.3, size=500)})
+    assert df[["x", "y"]].corr().iloc[0, 1] > 0.8    # strongly correlated through z ...
+    assert abs(partial_corr(df, "x", "y", ["z"])) < 0.1   # ... but not once z is controlled
+
+
+def test_association_table_columns():
+    from src.metrics import association_table
+
+    rng = np.random.default_rng(2)
+    df = pd.DataFrame({"sfr": rng.normal(size=50), "a": rng.normal(size=50), "urban_share": rng.normal(size=50)})
+    out = association_table(df, ["a"], ["urban_share"])
+    assert list(out.columns) == ["raw", "controlled"] and list(out.index) == ["a"]
