@@ -25,7 +25,7 @@ def app(fixture_db, monkeypatch):
 
 def test_app_runs_on_fixture_db(app):
     assert not app.exception
-    assert len(app.tabs) == 7
+    assert len(app.tabs) == 8
     assert app.metric  # KPI cards rendered
 
 

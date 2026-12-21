@@ -42,11 +42,13 @@ def values_by_teryt(metrics: pd.DataFrame, unit_map: pd.DataFrame) -> pd.DataFra
 
 
 
-def choropleth_figure(geojson: dict, values: pd.DataFrame, label: str) -> "go.Figure | None":
+def choropleth_figure(geojson: dict, values: pd.DataFrame, label: str,
+                      value_range: tuple[float, float] | None = None) -> "go.Figure | None":
     """Two-layer county map: every polygon grey underneath, counties with a value coloured on top.
 
-    Returns None when no county has a value (e.g. a series that starts later),
-    so the caller can show a message instead of a misleading one-colour map.
+    ``value_range`` fixes the colour scale (e.g. all counties of that year) so colours stay
+    comparable when filters change. Returns None when no county has a value (e.g. a series
+    that starts later), so the caller can show a message instead of a one-colour map.
     """
     import plotly.graph_objects as go
 
@@ -60,11 +62,13 @@ def choropleth_figure(geojson: dict, values: pd.DataFrame, label: str) -> "go.Fi
               "marker_line_width": 0.4}
     base = go.Choropleth(locations=all_codes, z=[0] * len(all_codes), showscale=False,
                          colorscale=[[0, "#d9d9d9"], [1, "#d9d9d9"]], hoverinfo="skip", **common)
-    data = go.Choropleth(locations=list(numeric["teryt"]), z=list(numeric["value"]),
-                         text=[names.get(c, c) for c in numeric["teryt"]], colorscale="Blues",
-                         colorbar={"title": {"text": label}}, hovertemplate="%{text}<br>%{z:.1f}<extra></extra>",
-                         **common)
+    zmin, zmax = value_range if value_range else (numeric["value"].min(), numeric["value"].max())
+    data = go.Choropleth(
+        locations=list(numeric["teryt"]), z=list(numeric["value"]), zmin=zmin, zmax=zmax,
+        text=[names.get(c, c) for c in numeric["teryt"]], colorscale="Blues",
+        colorbar={"title": {"text": label}, "orientation": "h", "y": -0.08, "thickness": 14, "len": 0.6},
+        hovertemplate="<b>%{text}</b><br>" + label + ": %{z:.2f}<extra></extra>", **common)
     fig = go.Figure([base, data])
     fig.update_geos(fitbounds="locations", visible=False)
-    fig.update_layout(height=700, margin={"l": 0, "r": 0, "t": 10, "b": 0})
+    fig.update_layout(height=650, margin={"l": 0, "r": 0, "t": 10, "b": 40}, font={"size": 14})
     return fig

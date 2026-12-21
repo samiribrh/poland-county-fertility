@@ -2,12 +2,11 @@
 
 Run:  streamlit run app.py
 Reads only data/project.db (built by scripts/run_pipeline.py). If the file is
-missing, it is downloaded from the project's GitHub repository, so the app
-works straight from the code-only submission zip.
+missing, it is downloaded from the project's GitHub repository, so the app works
+straight from the code-only submission zip. No BDL API calls are made here.
 """
 
 from __future__ import annotations
-
 
 import matplotlib
 
@@ -21,12 +20,19 @@ import streamlit as st
 from src import config, geo, plots
 from src.db import connect, ensure_database, load_metrics_named, load_national, run_query
 from src.logic import detect_anomalies
+from src.standardise import decompose_from_tables
 
 st.set_page_config(page_title="Where are Polish babies still born?", page_icon="📉", layout="wide")
 
+FIRST, LAST, BASE = config.YEARS[0], config.LAST_YEAR, config.BASE_YEAR
+DECOMPOSITION_START = 2017                        # peak of births before the decline
+MIN_COUNTIES_FOR_STATS = 15                       # below this, correlations are noise
+
 METRICS = {  # metric column -> label shown to the user
-    "gfr": "GFR: births per 1000 women aged 15–49",
-    "crude_birth_rate": "Crude birth rate: births per 1000 people",
+    "gfr": "GFR – births per 1000 women aged 15–49",
+    "sfr": "SFR – age-standardised fertility (Poland = 1)",
+    "tfr_std": "Age-standardised TFR (children per woman)",
+    "crude_birth_rate": "Crude birth rate – births per 1000 people",
     "wage_index": "Wage index (Poland = 100)",
     "unemployment": "Registered unemployment rate (%)",
     "nursery_places_per_100": "Nursery places per 100 children under 3",
@@ -34,29 +40,50 @@ METRICS = {  # metric column -> label shown to the user
     "net_migration": "Net migration per 1000 people",
     "urban_share": "Urban population (%)",
 }
-SHORT = {  # short names for headings and table columns
-    "gfr": "GFR", "crude_birth_rate": "Crude birth rate", "wage_index": "Wage index",
-    "unemployment": "Unemployment %", "nursery_places_per_100": "Nursery places /100",
+SHORT = {  # short names for headings, selectors and table columns
+    "gfr": "GFR", "sfr": "SFR", "tfr_std": "TFR (age-std.)", "crude_birth_rate": "Crude birth rate",
+    "wage_index": "Wage index", "unemployment": "Unemployment %", "nursery_places_per_100": "Nursery places /100",
     "dwellings_per_1000": "New dwellings /1000", "net_migration": "Net migration /1000",
     "urban_share": "Urban %", "births": "Births", "women_15_49": "Women 15–49", "population": "Population",
+    "label": "County", "area_type": "Area type", "county_type": "City/land", "rebasing_effect": "Census effect (pp)",
 }
-EXPLANATORY = [m for m in METRICS if m not in ("gfr", "crude_birth_rate")]
-TYPE_COLORS = {"city": plots.BLUE, "land": plots.ORANGE}
+EXPLANATORY = ["dwellings_per_1000", "net_migration", "unemployment", "urban_share",
+               "wage_index", "nursery_places_per_100"]
+FIRST_YEAR_OF = {"unemployment": 2011, "urban_share": 2010, "nursery_places_per_100": 2014, "net_migration": 2003}
+AREA_ORDER = ["Metro core", "Suburban ring", "Other city", "Periphery"]
+AREA_COLORS = {"Metro core": plots.BLUE, "Suburban ring": plots.ORANGE, "Other city": plots.AQUA,
+               "Periphery": plots.NEUTRAL}
+DEFINITIONS = """
+| Term | Meaning |
+|---|---|
+| **GFR** | General fertility rate: live births per 1000 women aged 15–49. |
+| **SFR** | Standardised fertility ratio: births ÷ births *expected* if the county's women (by 5-year age group) had Poland's age-specific rates that year. 1.10 = 10% above Poland, independent of age structure. |
+| **TFR** | Total fertility rate: children per woman at that year's rates (≈2.1 keeps a population stable). *Age-standardised TFR* = SFR × Poland's TFR. |
+| **Area type** | *Metro core*: city county of a regional capital · *Suburban ring*: land county bordering a metro core · *Other city* · *Periphery*: other land counties. |
+| **County type** | Compares pooled SFR 2020–22 with 2023–25 (one census population base). *Faster decline*: fell >10 pp more than Poland. Otherwise wage above/below the **median county** × SFR above/below the median county. The wage index is workplace-based (wages paid by local firms). |
+| **Census effect** | Extra % change of women 15–49 in 2020, when GUS re-based population on the 2021 census (beyond the usual yearly trend). |
+| **Quality grade** | A = ≤5% missing values and ≥300 births a year; B = small county or ≤20% missing; C = more missing. |
+"""
 
 
 # --- Data -------------------------------------------------------------------
 @st.cache_data(show_spinner="Loading data…")
-def load_data(db_path: str) -> dict[str, pd.DataFrame]:
+def load_data(db_path: str, modified: float) -> dict[str, pd.DataFrame]:
+    """All tables the app needs. ``modified`` (file time) makes a rebuilt database reload."""
     conn = connect(db_path)
-    data = {
-        "metrics": load_metrics_named(conn),
-        "national": load_national(conn),
-        "unit_map": pd.read_sql_query("SELECT * FROM unit_map", conn),
-        "missing": run_query(conn, "missing_data_report"),
-        "validation": run_query(conn, "tfr_validation"),
-    }
-    conn.close()
-    return data
+    try:
+        return {
+            "metrics": load_metrics_named(conn),
+            "national": load_national(conn),
+            "unit_map": pd.read_sql_query("SELECT * FROM unit_map", conn),
+            "missing": run_query(conn, "missing_data_report"),
+            "validation": run_query(conn, "tfr_validation"),
+            "areas": run_query(conn, "area_type_trend"),
+            "women_age": pd.read_sql_query("SELECT * FROM county_women_age", conn),
+            "asfr": pd.read_sql_query("SELECT * FROM national_asfr", conn),
+        }
+    finally:
+        conn.close()
 
 
 @st.cache_data(show_spinner="Loading county borders…")
@@ -72,76 +99,101 @@ def load_borders() -> dict | None:
         return None
 
 
-def pooled_gfr(df: pd.DataFrame) -> float:
-    """GFR of a group of counties: total births / total women (never a mean of rates)."""
-    valid = df.dropna(subset=["births", "women_15_49"])
-    women = valid["women_15_49"].sum()
-    return float(valid["births"].sum() / women * 1000) if women else float("nan")
+def pooled(df: pd.DataFrame, rate: str = "gfr") -> float:
+    """Rate of a group of counties: total births / total denominator (never a mean of rates)."""
+    denominator, scale = ("women_15_49", 1000.0) if rate == "gfr" else ("expected_births", 1.0)
+    valid = df.dropna(subset=["births", denominator])
+    total = valid[denominator].sum()
+    return float(valid["births"].sum() / total * scale) if total else float("nan")
 
 
 def show(fig) -> None:
+    """Render a Matplotlib figure and free its memory."""
     st.pyplot(fig, clear_figure=True)
     plt.close(fig)
 
 
 def line_chart(wide: pd.DataFrame, y_title: str, colors: dict | None = None) -> None:
-    """Interactive line chart (years on x, one line per column), years shown without separators."""
-    long = wide.reset_index().melt(id_vars=wide.index.name or "index", var_name="series", value_name="value")
+    """Interactive line chart (years on x, one line per column), years shown as whole numbers."""
     x = wide.index.name or "index"
+    long = wide.reset_index().melt(id_vars=x, var_name="series", value_name="value")
     fig = px.line(long, x=x, y="value", color="series", markers=True, color_discrete_map=colors or {},
-                  color_discrete_sequence=[plots.BLUE, plots.ORANGE, plots.AQUA])
+                  color_discrete_sequence=[plots.BLUE, plots.ORANGE, plots.AQUA, plots.NEUTRAL])
     fig.update_layout(height=380, xaxis_title="Year", yaxis_title=y_title, legend_title_text="",
-                      margin={"l": 10, "r": 10, "t": 10, "b": 10})
-    fig.update_xaxes(tickformat="d")
+                      margin={"l": 10, "r": 10, "t": 10, "b": 10}, font={"size": 14})
+    fig.update_xaxes(tickformat="d", dtick=2 if len(wide) > 8 else 1)
     st.plotly_chart(fig, width="stretch")
 
 
 def table(df: pd.DataFrame, **kwargs) -> None:
-    """Dataframe with readable column names and one decimal for numbers."""
-    counts = {"births", "women_15_49", "population", "n", "first_year", "last_year"}
-    columns = {c: st.column_config.NumberColumn(SHORT.get(c, c.replace("_", " ").capitalize()),
-                                                format="%d" if c in counts else "%.1f")
-               for c in df.columns if pd.api.types.is_numeric_dtype(df[c])}
-    columns.update({c: st.column_config.TextColumn(SHORT.get(c, c.replace("_", " ").capitalize()))
-                    for c in df.columns if c not in columns})
+    """Dataframe with readable column names; counts as whole numbers, rates with decimals."""
+    counts = {"births", "women_15_49", "population", "n", "first_year", "last_year", "year", "n_counties"}
+    columns = {}
+    for c in df.columns:
+        title = SHORT.get(c, c.replace("_", " ").capitalize())
+        if c in counts:
+            columns[c] = st.column_config.NumberColumn(title, format="%d")
+        elif pd.api.types.is_numeric_dtype(df[c]):
+            columns[c] = st.column_config.NumberColumn(title, format="%.2f" if c in ("sfr", "tfr_std") else "%.1f")
+        else:
+            columns[c] = st.column_config.TextColumn(title)
     st.dataframe(df, column_config=columns, width="stretch", **kwargs)
 
 
 try:
     db_path = ensure_database(config.DB_PATH, config.DB_DOWNLOAD_URL)
-except Exception as exc:  # noqa: BLE001 - shown to the user
+    data = load_data(str(db_path), db_path.stat().st_mtime)
+except Exception as exc:  # noqa: BLE001 - shown to the user instead of a traceback
     st.error(f"Database not available: {exc}")
     st.stop()
 
-data = load_data(str(db_path))
 metrics, national = data["metrics"], data["national"]
 years = sorted(national["year"].unique())          # only years where every county has data
 metrics = metrics[metrics["year"].isin(years)]
+nat = national.set_index("year")
+LAST = int(years[-1])                              # the data decide, not the settings
+START = DECOMPOSITION_START if DECOMPOSITION_START in years else int(years[0])
+BASE = BASE if BASE in years else int(years[0])
 
 # --- Sidebar filters --------------------------------------------------------
 st.sidebar.header("Filters")
-year = st.sidebar.slider("Year", min_value=int(years[0]), max_value=int(years[-1]), value=int(years[-1]), key="year")
+year = st.sidebar.slider("Year", min_value=int(years[0]), max_value=int(years[-1]), value=int(years[-1]),
+                         key="year")
 trend_range = st.sidebar.slider("Trend period", min_value=int(years[0]), max_value=int(years[-1]),
-                                value=(int(years[0]), int(years[-1])), key="trend_range")
-voivs = st.sidebar.multiselect("Voivodeships (empty = all)", sorted(metrics["voivodeship"].unique(),
-                               key=plots.polish_sort_key), key="voivodeships")
-county_types = st.sidebar.multiselect("County type (empty = all)", ["city", "land"], key="county_type")
-typologies = st.sidebar.multiselect("County typology (empty = all)",
-                                    sorted(metrics["type"].dropna().unique()), key="typology")
-metric = st.sidebar.selectbox("Metric for map and rankings", list(METRICS), format_func=METRICS.get, key="metric")
-st.sidebar.caption("Data: GUS Bank Danych Lokalnych. County types compare 2013–15 with 2022–24.")
+                                value=(int(years[0]), int(years[-1])), key="trend_range",
+                                help="Used by the Trends tab and the county profile. At least 3 years.")
+voivs = st.sidebar.multiselect("Voivodeships (empty = all)",
+                               sorted(metrics["voivodeship"].unique(), key=plots.polish_sort_key),
+                               key="voivodeships")
+areas = st.sidebar.multiselect("Area type (empty = all)", AREA_ORDER, key="area_type",
+                               help="Metro core = regional capital city; Suburban ring = land county "
+                                    "bordering one; Other city; Periphery = other land counties.")
+county_types = st.sidebar.multiselect("City or land county (empty = all)", ["city", "land"], key="county_type")
+typologies = st.sidebar.multiselect("County type (empty = all)", sorted(metrics["type"].dropna().unique()),
+                                    key="typology",
+                                    help="Compares age-standardised fertility 2020–22 with 2023–25. "
+                                         "See 'About & definitions'.")
+metric = st.sidebar.selectbox("Map and ranking measure", list(METRICS), format_func=SHORT.get, key="metric",
+                              help="Changes the Map tab and the Highest/Lowest tables.")
+st.sidebar.caption("Data: GUS Bank Danych Lokalnych (Statistics Poland). Open filters on a phone with ›› "
+                   "at the top left.")
 
 filtered = metrics
 if voivs:
     filtered = filtered[filtered["voivodeship"].isin(voivs)]
+if areas:
+    filtered = filtered[filtered["area_type"].isin(areas)]
 if county_types:
     filtered = filtered[filtered["county_type"].isin(county_types)]
 if typologies:
     filtered = filtered[filtered["type"].isin(typologies)]
 
 st.title("Where are Polish babies still born?")
-st.caption("Fertility and local conditions across Poland's counties, 2002–2024. "
-           "All relationships shown are associations, not causal effects.")
+active = [f"{len(voivs)} voivodeship(s)" if voivs else "", ", ".join(areas), ", ".join(county_types),
+          ", ".join(typologies)]
+active_text = " · ".join(a for a in active if a) or "all 379 counties"
+st.caption(f"Fertility and local conditions across Poland's counties, {FIRST}–{LAST}. "
+           f"Showing: {active_text}. All relationships are associations, not causal effects.")
 
 if filtered.empty:
     st.info("No counties match the filters. Remove a filter in the sidebar.")
@@ -149,41 +201,74 @@ if filtered.empty:
 
 in_year = filtered[filtered["year"] == year]
 in_range = filtered[filtered["year"].between(*trend_range)]
+n_counties = in_year["county_id"].nunique()
 
-tabs = st.tabs(["Overview", "Map", "Trends", "Relationships", "County profile", "Data quality", "About & limitations"])
+tabs = st.tabs(["Overview", "Map", "Trends", "Why births fell", "Relationships", "County profile",
+                "Data quality", "About & definitions"])
 
 # --- Overview ---------------------------------------------------------------
 with tabs[0]:
-    nat = national.set_index("year")
-    base_year = 2014 if 2014 in nat.index else years[0]
-    c1, c2, c3, c4 = st.columns(4)
-    c1.metric(f"Poland GFR {year}", f"{nat.loc[year, 'gfr']:.1f}",
-              f"{nat.loc[year, 'gfr'] - nat.loc[base_year, 'gfr']:+.1f} vs {base_year}", delta_color="normal")
-    c2.metric(f"Poland births {year}", f"{nat.loc[year, 'births']:,.0f}",
-              f"{(nat.loc[year, 'births'] / nat.loc[base_year, 'births'] - 1) * 100:+.1f}% vs {base_year}")
-    c3.metric("Counties in filter", f"{in_year['county_id'].nunique()}")
-    c4.metric(f"GFR of filtered counties {year}", f"{pooled_gfr(in_year):.1f}")
+    peak, last = nat.loc[START], nat.loc[LAST]
+    by_area = data["areas"].set_index(["area_type", "year"])["births"]
 
-    st.caption(f"{METRICS[metric]}, {year}")
-    left, right = st.columns(2)
+    def area_change(area: str) -> float:
+        """% change in births of one area type between START and LAST (NaN if not in the data)."""
+        try:
+            return (by_area[(area, LAST)] / by_area[(area, START)] - 1) * 100
+        except KeyError:
+            return float("nan")
+
+    ring, periphery = area_change("Suburban ring"), area_change("Periphery")
+    st.info(
+        f"**Key findings.** Births in Poland fell by **{(1 - last['births'] / peak['births']) * 100:.0f}%** "
+        f"between {START} and {LAST} ({peak['births']:,.0f} → {last['births']:,.0f}); "
+        f"the total fertility rate fell from **{peak['tfr']:.2f} to {last['tfr']:.2f}** children per woman. "
+        f"About half of the fall in births is lower fertility, the rest is fewer and older women "
+        f"(tab *Why births fell*). Births held up best in the **suburban rings** of the regional capitals "
+        f"(**{ring:+.0f}%**) and fell most in the **periphery** (**{periphery:+.0f}%**)."
+    )
+    compare_year = BASE if year != BASE else LAST
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric(f"Poland TFR {year}", f"{nat.loc[year, 'tfr']:.2f}",
+              f"{nat.loc[year, 'tfr'] - nat.loc[compare_year, 'tfr']:+.2f} children vs {compare_year}",
+              delta_color="normal", help="Total fertility rate: children per woman (2.1 = replacement).")
+    c2.metric(f"Poland births {year}", f"{nat.loc[year, 'births']:,.0f}",
+              f"{(nat.loc[year, 'births'] / nat.loc[compare_year, 'births'] - 1) * 100:+.1f}% vs {compare_year}")
+    c3.metric("Counties in filter", f"{n_counties}")
+    c4.metric(f"Selected counties {year}", f"GFR {pooled(in_year):.1f}",
+              f"SFR {pooled(in_year, 'sfr'):.2f} (Poland = 1)", delta_color="off",
+              help="GFR: births per 1000 women 15–49. SFR: age-standardised, Poland = 1.")
+
     ranked = in_year.dropna(subset=[metric]).sort_values(metric, ascending=False)
-    cols = ["label", "county_type", metric]
-    with left:
-        st.subheader(f"Highest {SHORT[metric]}")
-        table(ranked[cols].head(10).rename(columns={"label": "County"}), hide_index=True)
-    with right:
-        st.subheader(f"Lowest {SHORT[metric]}")
-        table(ranked[cols].tail(10).iloc[::-1].rename(columns={"label": "County"}), hide_index=True)
-    if len(in_year.dropna(subset=["gfr"])) >= 3:
+    if ranked.empty:
+        start = FIRST_YEAR_OF.get(metric, FIRST)
+        st.info(f"No county data for {SHORT[metric]} in {year}: this series is available from {start}.")
+    else:
+        cols = ["label", metric, "area_type"]
+        if len(ranked) <= 20:
+            st.subheader(f"{SHORT[metric]} by county, {year}")
+            table(ranked[cols], hide_index=True)
+        else:
+            left, right = st.columns(2)
+            with left:
+                st.subheader(f"Highest {SHORT[metric]}, {year}")
+                table(ranked[cols].head(10), hide_index=True)
+            with right:
+                st.subheader(f"Lowest {SHORT[metric]}, {year}")
+                table(ranked[cols].tail(10).iloc[::-1], hide_index=True)
+    st.caption(METRICS[metric])
+
+    if n_counties >= MIN_COUNTIES_FOR_STATS:
+        early, late = sorted((compare_year, year))
         chart, note = st.columns([3, 2])
         with chart:
-            show(plots.plot_gfr_distribution(filtered, years=(base_year, year)) if year != base_year
-                 else plots.plot_gfr_distribution(filtered))
-        g0 = filtered.loc[filtered["year"] == base_year, "gfr"].median()
-        share = (in_year["gfr"] >= g0).mean() * 100
-        note.markdown(f"**How to read it.** Distribution of county GFR in {base_year} and {year} "
-                      f"(density). The {base_year} county median was **{g0:.1f}**; in {year}, "
-                      f"**{share:.0f}%** of the selected counties reach it.")
+            show(plots.plot_gfr_distribution(filtered, years=(early, late)))
+        g0 = filtered.loc[filtered["year"] == early, "gfr"].median()
+        later = filtered.loc[filtered["year"] == late, "gfr"]
+        note.markdown(f"**How to read it.** Distribution of county GFR in {early} and {late} (density). "
+                      f"The {early} county median was **{g0:.1f}**; in {late}, **{(later >= g0).mean() * 100:.0f}%** "
+                      "of the selected counties reach it. GFR does not adjust for the ageing of women within "
+                      "15–49 (see SFR).")
 
 # --- Map --------------------------------------------------------------------
 with tabs[1]:
@@ -193,115 +278,182 @@ with tabs[1]:
     else:
         values = geo.values_by_teryt(in_year[["county_id", metric]].rename(columns={metric: "value"}),
                                      data["unit_map"])
-        fig = geo.choropleth_figure(borders, values, SHORT[metric])
+        all_year = metrics.loc[metrics["year"] == year, metric]
+        fig = geo.choropleth_figure(borders, values, SHORT[metric],
+                                    value_range=(all_year.min(), all_year.max()))
         if fig is None:
-            st.info(f"No county data for {METRICS[metric]} in {year} (this series starts later).")
+            start = FIRST_YEAR_OF.get(metric, FIRST)
+            st.info(f"No county data for {SHORT[metric]} in {year}: this series is available from {start}.")
         else:
             st.plotly_chart(fig, width="stretch")
             n_values = len(fig.data[1].locations)
-            st.caption(f"{METRICS[metric]}, {year}. Grey = no data or not in the current filter "
-                       f"({len(borders['features']) - n_values} of {len(borders['features'])} polygons). "
+            st.caption(f"{METRICS[metric]}, {year}. The colour scale covers all Polish counties that year, so "
+                       f"colours are comparable between filters. Grey = not in the filter or no data "
+                       f"({len(borders['features']) - n_values} of {len(borders['features'])} map areas). "
                        "Borders: jusuff/PolandGeoJson (public domain).")
 
 # --- Trends -----------------------------------------------------------------
 with tabs[2]:
-    show(plots.plot_national_trend(national[national["year"].between(*trend_range)]))
-    by_voiv = (in_range.dropna(subset=["births", "women_15_49"])
-               .groupby(["voivodeship", "year"])[["births", "women_15_49"]].sum().reset_index())
-    by_voiv["gfr"] = by_voiv["births"] / by_voiv["women_15_49"] * 1000
-    show(plots.plot_voiv_small_multiples(by_voiv))
-    by_type = (in_range.dropna(subset=["births", "women_15_49"])
-               .groupby(["county_type", "year"])[["births", "women_15_49"]].sum().reset_index())
-    by_type["GFR"] = by_type["births"] / by_type["women_15_49"] * 1000
-    st.subheader("City vs land counties")
-    line_chart(by_type.pivot(index="year", columns="county_type", values="GFR"), "GFR", TYPE_COLORS)
+    if trend_range[1] - trend_range[0] < 2:
+        st.info("Choose a trend period of at least 3 years in the sidebar.")
+    else:
+        period = national[national["year"].between(*trend_range)]
+        show(plots.plot_national_trend(period, list(config.CENSUS_REBASING_YEARS), "census rebasing",
+                                       config.POLICY_EVENTS, rate_col="tfr",
+                                       rate_label="TFR (children per woman)"))
+        st.caption("Orange dotted lines: timing markers only (500+ child benefit 2016, extended 2019; COVID-19; "
+                   "800+ 2024). The chart cannot show whether any of them changed fertility.")
+        area = data["areas"][data["areas"]["year"].between(*trend_range)]
+        st.subheader("Births by area type (start of period = 100)")
+        births_index = area.pivot(index="year", columns="area_type", values="births")
+        births_index = births_index[[a for a in AREA_ORDER if a in births_index.columns]]
+        births_index = births_index / births_index.iloc[0] * 100
+        line_chart(births_index, "Births (index)", AREA_COLORS)
+        by_voiv = (in_range.dropna(subset=["births", "women_15_49"])
+                   .groupby(["voivodeship", "year"])[["births", "women_15_49"]].sum().reset_index())
+        by_voiv["gfr"] = by_voiv["births"] / by_voiv["women_15_49"] * 1000
+        show(plots.plot_voiv_small_multiples(by_voiv, national))
+
+# --- Why births fell --------------------------------------------------------
+with tabs[3]:
+    groups = metrics.drop_duplicates("county_id").set_index("county_id")["area_type"]
+    selected = set(filtered["county_id"])
+    births = metrics.loc[metrics["county_id"].isin(selected), ["county_id", "year", "births"]]
+    decomposition = decompose_from_tables(data["women_age"][data["women_age"]["county_id"].isin(selected)],
+                                          data["asfr"], births, groups, START, LAST)
+    if active_text != "all 379 counties":
+        decomposition["group"] = decomposition["group"].replace({"Poland": "Selected counties"})
+    show(plots.plot_births_decomposition(decomposition, START, LAST))
+    st.markdown(
+        "**How to read it.** Births = women 15–49 × (expected births per woman, given their ages) × "
+        "(actual ÷ expected births). Each bar splits the change in births into these three parts; "
+        "expected births in both years use the national age-specific rates of "
+        f"{START}. A part to the **left of 0** worked *against* the fall: the metro cores and "
+        "suburban rings *gained* women aged 15–49. The large *older age structure* part is the 1980s baby-boom "
+        "generation moving from its 30s into its 40s."
+    )
+    table(decomposition.rename(columns={"group": "Group", "births_start": f"Births {START}",
+                                        "births_end": f"Births {LAST}", "births_change_pct": "Change %",
+                                        "share_women": "Fewer women (share %)",
+                                        "share_age_structure": "Older ages (share %)",
+                                        "share_fertility": "Lower fertility (share %)"}), hide_index=True)
 
 # --- Relationships ----------------------------------------------------------
-with tabs[3]:
-    x = st.selectbox("Explanatory variable", EXPLANATORY, format_func=METRICS.get, key="x_var")
-    if in_year.dropna(subset=[x, "gfr"]).empty:
-        st.info(f"No data for {METRICS[x]} in {year} (this series starts later).")
+with tabs[4]:
+    x = st.selectbox("Explanatory variable", EXPLANATORY, format_func=SHORT.get, key="x_var")
+    usable = in_year.dropna(subset=[x, "gfr"])
+    if usable.empty:
+        st.info(f"No data for {SHORT[x]} in {year}: this series is available from {FIRST_YEAR_OF.get(x, FIRST)}.")
+    elif len(usable) < MIN_COUNTIES_FOR_STATS:
+        st.warning(f"Only {len(usable)} counties selected: too few for a meaningful correlation. "
+                   f"Widen the filters (at least {MIN_COUNTIES_FOR_STATS}).")
     else:
         show(plots.plot_wage_vs_gfr(filtered, year, x=x))
-    show(plots.plot_correlation_heatmap(filtered, year))
-    st.caption("Correlation is not causation: e.g. nursery places are concentrated in cities, "
-               "which also have lower fertility (a confounder).")
+        show(plots.plot_correlation_heatmap(filtered, year))
+        st.caption("Each county counts once (Sopot as much as Warsaw). Correlation is not causation: e.g. "
+                   "nursery places correlate negatively with GFR only because they are concentrated in cities "
+                   "(the association disappears once urbanisation is controlled for).")
 
 # --- County profile ---------------------------------------------------------
-with tabs[4]:
+with tabs[5]:
     labels = sorted(filtered["label"].unique(), key=plots.polish_sort_key)
-    county = st.selectbox("County", labels, key="profile_county")
+    top = in_year.sort_values("sfr", ascending=False)["label"]
+    default = labels.index(top.iloc[0]) if len(top) and top.iloc[0] in labels else 0
+    county = st.selectbox("County", labels, index=default, key="profile_county",
+                          help="Starts with the selected county with the highest age-standardised fertility.")
     one = metrics[metrics["label"] == county].sort_values("year")
     info = one.iloc[-1]
-    st.markdown(f"**Voivodeship:** {info['voivodeship']} &nbsp;·&nbsp; "
-                f"**County type (2013–15 vs 2022–24):** {info['type'] if pd.notna(info['type']) else '–'} &nbsp;·&nbsp; "
-                f"**Data quality grade:** {info['quality_grade'] if pd.notna(info['quality_grade']) else '–'}")
+    st.markdown(
+        f"**{info['area_type']}** in **{info['voivodeship']}** · county type (2020–22 vs 2023–25): "
+        f"**{info['type'] if pd.notna(info['type']) else '–'}** · data quality **{info['quality_grade']}** · "
+        f"census effect 2020: **{info['rebasing_effect']:+.1f} pp**")
     voiv_all = metrics[metrics["voivodeship"] == info["voivodeship"]]
     compare = pd.DataFrame({
-        county: one.set_index("year")["gfr"],
-        info["voivodeship"]: voiv_all.groupby("year").apply(pooled_gfr, include_groups=False),
-        "Poland": national.set_index("year")["gfr"],
+        info["name"]: one.set_index("year")["sfr"],
+        info["voivodeship"]: voiv_all.groupby("year").apply(pooled, "sfr", include_groups=False),
     })
-    compare.columns = [info["name"], info["voivodeship"], "Poland"]
+    compare["Poland"] = 1.0
     compare.index.name = "year"
-    st.subheader("GFR compared with its voivodeship and Poland")
-    line_chart(compare.loc[trend_range[0]:trend_range[1]], "GFR")
-    profile = one.set_index("year")[list(METRICS) + ["births", "women_15_49", "population"]]
+    st.subheader("Age-standardised fertility (SFR, Poland = 1)")
+    line_chart(compare.loc[trend_range[0]:trend_range[1]], "SFR",
+               {info["name"]: plots.BLUE, info["voivodeship"]: plots.ORANGE, "Poland": plots.NEUTRAL})
+    profile = one.set_index("year")[["births", "gfr", "sfr", "tfr_std", "wage_index", "unemployment",
+                                     "dwellings_per_1000", "net_migration", "urban_share",
+                                     "nursery_places_per_100", "women_15_49"]]
     profile.index = profile.index.astype(str)
-    table(profile)
-    st.caption("'None' = no value for that year: the series starts later (unemployment 2011, urbanisation "
-               "2010, nurseries 2014) or GUS marked it confidential (net migration 2015).")
+    st.dataframe(profile.rename(columns=SHORT).style.format(precision=2, na_rep="–", thousands=" "),
+                 width="stretch")
+    st.caption("– = no value: the series starts later (unemployment 2011, urbanisation 2010, nurseries 2014) "
+               "or GUS marked it confidential (net migration 2015).")
 
 # --- Data quality -----------------------------------------------------------
-with tabs[5]:
+with tabs[6]:
+    st.subheader("Does our measure rank regions like the official fertility rate?")
+    rho = (data["validation"].groupby("year")
+           .apply(lambda g: pd.Series({"GFR": g[["gfr", "tfr"]].corr(method="spearman").iloc[0, 1],
+                                       "Age-standardised (SFR)": g[["sfr", "tfr"]].corr(method="spearman").iloc[0, 1]}),
+                  include_groups=False))
+    line_chart(rho, "Spearman ρ vs official TFR (73 subregions)")
+    st.caption("GFR agrees less and less with the official TFR as age structures diverge; the age-standardised "
+               "ratio stays at about 0.97–0.99.")
+    st.subheader("Census rebasing 2020: extra change of women 15–49 (percentage points)")
+    effect = metrics[metrics["year"] == LAST].drop_duplicates("county_id").sort_values("rebasing_effect")
+    left, right = st.columns(2)
+    with left:
+        table(effect[["label", "rebasing_effect"]].head(8), hide_index=True)
+    with right:
+        table(effect[["label", "rebasing_effect"]].tail(8).iloc[::-1], hide_index=True)
+    st.caption("Positive = the census found more residents (big cities, students); negative = fewer "
+               "(emigration). Changes that cross 2020 compare different population bases, so county types "
+               "use 2020–22 vs 2023–25 only.")
     st.subheader("Flagged values (GUS quality flags)")
     table(data["missing"][["variable", "flag_symbol", "policy", "n", "first_year", "last_year"]], hide_index=True)
     st.caption("x = data not available / confidential (GUS). Such values are stored as missing, never as 0.")
-    st.subheader("Territorial harmonisation")
+    st.subheader("Territorial changes")
     table(data["unit_map"].query("reason != 'unchanged'")[["original_name", "reason"]], hide_index=True)
+    known = {int(y) for y in data["unit_map"]["change_year"].dropna()}
+    jumps, transfers = [], []
+    for label, part in metrics.groupby("label"):
+        by_year = part.set_index("year")
+        jumps += [{"county": label, "year": str(y)} for y in detect_anomalies(by_year["births"], known)]
+        transfers += [{"county": label, "year": str(y)} for y in detect_anomalies(
+            by_year["women_15_49"], known | set(config.CENSUS_REBASING_YEARS),
+            threshold_pct=config.TYPOLOGY["boundary_jump_pct"])]
+    left, right = st.columns(2)
+    with left:
+        st.markdown("**Unexplained jumps in births (>30%)**")
+        st.dataframe(pd.DataFrame(jumps, columns=["county", "year"]), hide_index=True)
+        st.caption("Small counties: small-number noise, kept as published.")
+    with right:
+        st.markdown("**Possible municipality transfers (women 15–49 jump >10%)**")
+        st.dataframe(pd.DataFrame(transfers, columns=["county", "year"]), hide_index=True)
+        st.caption("Part of a county moved to its neighbour (e.g. Zielona Góra 2015).")
     st.subheader("Coverage: share of counties with a value")
     coverage = metrics[list(METRICS)].notna().groupby(metrics["year"]).mean()
     coverage.index = coverage.index.astype(str)
     st.dataframe(coverage, width="stretch",
                  column_config={c: st.column_config.NumberColumn(SHORT[c], format="%.2f") for c in METRICS})
-    st.subheader("Unexplained jumps in births (>30% year on year)")
-    jumps = [{"county": label, "year": str(y)} for label, part in metrics.groupby("label")
-             for y in detect_anomalies(part.set_index("year")["births"], set())]
-    st.dataframe(pd.DataFrame(jumps, columns=["county", "year"]), hide_index=True)
-    st.caption("Small counties: small-number noise, kept as published (not corrected).")
-    st.subheader("Possible municipality transfers (women 15–49 jump >10%)")
-    split_years = {int(r.split()[1].rstrip(":")) for r in data["unit_map"]["reason"] if r != "unchanged"}
-    known = split_years | {2010, 2020}          # whole-county changes + census-based population rebasing
-    transfers = [{"county": label, "year": str(y)} for label, part in metrics.groupby("label")
-                 for y in detect_anomalies(part.set_index("year")["women_15_49"], known,
-                                           threshold_pct=config.TYPOLOGY["boundary_jump_pct"])]
-    st.dataframe(pd.DataFrame(transfers, columns=["county", "year"]), hide_index=True)
-    st.caption("Part of a county moved to its neighbour (e.g. Zielona Góra 2015). Rates are little affected, "
-               "but counts before and after compare different territories.")
-    val = data["validation"]
-    latest = val[val["year"] == val["year"].max()]
-    if len(latest) > 2:
-        rho = latest[["gfr", "tfr"]].corr(method="spearman").iloc[0, 1]
-        show(plots.plot_tfr_validation(latest, rho))
 
 # --- About ------------------------------------------------------------------
-with tabs[6]:
-    st.markdown("""
-**Question.** Across Poland's ~380 counties, where is fertility holding up or collapsing, and which local
-conditions are *associated* with it?
+with tabs[7]:
+    st.markdown(f"""
+**Question.** Across Poland's 379 counties, where is fertility holding up or collapsing, and which local
+conditions are *associated* with it ({FIRST}–{LAST})?
 
-**Data.** [GUS Bank Danych Lokalnych](https://bdl.stat.gov.pl/bdl/start) (API v1): live births, women by age,
-population, wages, registered unemployment, nursery places, new dwellings, net migration, urbanisation;
-official total fertility rate by subregion for validation. Source: Statistics Poland (GUS).
+**Data.** [GUS Bank Danych Lokalnych](https://bdl.stat.gov.pl/bdl/start) (Statistics Poland), API v1: live births,
+women by age, population, births by single age of mother (national), wages, registered unemployment, nursery
+places, new dwellings, net migration, urbanisation; official TFR by subregion for validation.
 County borders: [jusuff/PolandGeoJson](https://github.com/jusuff/PolandGeoJson) (public domain).
-
-**Main metric.** General fertility rate (GFR) = live births per 1000 women aged 15–49.
-
+Code: [github.com/samiribrh/poland-county-fertility](https://github.com/samiribrh/poland-county-fertility).
+Individual project, *Python and SQL: intro*, University of Warsaw, 2026/27 — Samir Ibrahimov.
+""")
+    st.markdown(DEFINITIONS)
+    st.markdown("""
 **Limitations.**
 - County-level (ecological) data: associations between counties say nothing about individual decisions.
 - Confounding: urbanisation, age structure and migration are intertwined; nothing here is causal.
-- GFR does not adjust for the age structure within 15–49 (validated against official TFR: rank correlation ≈ 0.8).
-- Series breaks: nursery data stitched from two GUS series (2014–2021, 2022–2024); unemployment from 2011.
-- Territorial changes harmonised (Wałbrzych: city county until 2002 and again from 2013).
+- Census rebasing (2010, 2020) changes population denominators by up to ±15% in single counties.
+- Territorial changes: Wałbrzych (whole-county splits) harmonised; municipality transfers only flagged.
+- Series breaks: nursery data stitched from two GUS series (2014–2021, 2022–2025); unemployment from 2011.
 - Small counties have noisy year-to-year values.
 """)

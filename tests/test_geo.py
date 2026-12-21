@@ -64,3 +64,14 @@ def test_choropleth_ignores_codes_without_polygon():
     values = pd.DataFrame({"teryt": ["1201", "0263"], "value": [30.0, 30.0]})   # 0263: no polygon (old unit)
     fig = choropleth_figure(tiny_geojson(["1201"]), values, "GFR")
     assert list(fig.data[1].locations) == ["1201"]
+
+
+def test_choropleth_fixed_colour_range_and_readable_hover():
+    from src.geo import choropleth_figure
+
+    values = pd.DataFrame({"teryt": ["1201"], "value": [30.0]})
+    fig = choropleth_figure(tiny_geojson(["1201"]), values, "GFR", value_range=(15.0, 45.0))
+    data = fig.data[1]
+    assert (data.zmin, data.zmax) == (15.0, 45.0)
+    assert data.colorbar.orientation == "h"
+    assert list(data.text) == ["1201"]            # name from the borders file, shown in the hover
