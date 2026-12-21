@@ -18,7 +18,7 @@ from src.config import COUNT_VARIABLES
 
 log = logging.getLogger(__name__)
 
-SPLIT_DROP = 0.40  # a land county losing >40% of births in one year = a split
+SPLIT_CHANGE = 0.40  # births falling or rising >40% in one year = a city split off or merged in
 
 
 # --- Unit codes and names ----------------------------------------------------
@@ -72,7 +72,6 @@ def build_unit_tables(
 
 
 # --- Split / merge detection -------------------------------------------------
-SPLIT_JUMP = SPLIT_DROP  # same threshold for a county that suddenly gains a city
 
 
 def _find_partner(uid: str, before_year: int, after_year: int, series: pd.DataFrame,
@@ -87,7 +86,7 @@ def _find_partner(uid: str, before_year: int, after_year: int, series: pd.DataFr
         if pd.isna(before) or pd.isna(after) or before <= 0:
             continue
         change = (after - before) / before
-        if (direction == "drop" and change < -SPLIT_DROP) or (direction == "rise" and change > SPLIT_JUMP):
+        if (direction == "drop" and change < -SPLIT_CHANGE) or (direction == "rise" and change > SPLIT_CHANGE):
             candidates.append(other)
     base = city_base_name(names[uid]).lower()[:5]
     named = [c for c in candidates if base and base in names[c].lower()]

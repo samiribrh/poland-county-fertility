@@ -24,8 +24,16 @@ log = logging.getLogger(__name__)
 RETRY_STATUS = {429, 500, 502, 503, 504}
 
 
-class QuotaExceeded(RuntimeError):
-    """Raised when the API says the request quota is used up."""
+class BDLError(RuntimeError):
+    """Base class for every problem talking to the BDL API (catch this to handle all of them)."""
+
+
+class QuotaExceeded(BDLError):
+    """The API says the request quota is used up: wait or use an API key."""
+
+
+class RequestFailed(BDLError):
+    """The API answered with an error (HTTP 4xx/5xx, an error message, or not JSON)."""
 
 
 class BDLClient:
@@ -67,7 +75,7 @@ class BDLClient:
     def get(self, endpoint: str, params: dict) -> dict:
         """GET one API page, using the disk cache when possible.
 
-        Raises QuotaExceeded on a quota message, RuntimeError after 3 failed retries.
+        Raises QuotaExceeded on a quota message and RequestFailed on any other API error.
         """
         params = {"lang": "en", "format": "json", **params}
         cache_file = self._cache_path(endpoint, params)
@@ -87,21 +95,23 @@ class BDLClient:
                 time.sleep(wait)
                 continue
 
+            if response.status_code >= 400:          # never cache an error page as if it were data
+                raise RequestFailed(f"HTTP {response.status_code} for {endpoint}: {self._error_text(response)}")
             try:
                 payload = response.json()
             except ValueError as exc:
-                raise RuntimeError(f"BDL API answer for {endpoint} is not valid JSON") from exc
+                raise RequestFailed(f"BDL API answer for {endpoint} is not valid JSON") from exc
             error = payload.get("errorResult") if isinstance(payload, dict) else None
             if error:
                 if "quota" in str(error).lower():
                     raise QuotaExceeded(str(error))
-                raise RuntimeError(f"BDL API error for {endpoint}: {error}")
+                raise RequestFailed(f"BDL API error for {endpoint}: {error}")
 
             cache_file.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
             time.sleep(self.pause_s)
             return payload
 
-        raise RuntimeError(f"BDL API failed after {len(self.backoff_s)} retries: {endpoint}")
+        raise RequestFailed(f"BDL API failed after {len(self.backoff_s)} retries: {endpoint}")
 
     def get_all_pages(self, endpoint: str, params: dict) -> list[dict]:
         """Collect ``results`` from every page until ``totalRecords`` rows are read."""

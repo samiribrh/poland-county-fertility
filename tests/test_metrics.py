@@ -6,7 +6,7 @@ import pandas as pd
 import pytest
 
 from src.metrics import (
-    build_county_metrics, change_between, gfr, subregion_gfr, validate_against_tfr,
+    build_county_metrics, gfr,
 )
 
 WOMEN = ["women_15_19", "women_20_24", "women_25_29", "women_30_34",
@@ -47,34 +47,6 @@ def test_missing_age_group_gives_nan_gfr():
     m = build_county_metrics(pd.DataFrame(harmonised("A", 2024, values)))
     assert math.isnan(m.iloc[0]["gfr"])
 
-
-def test_nursery_places_per_100():
-    values = {"births": 1.0, "nursery_places": 30.0, "children_0_2": 600.0}
-    m = build_county_metrics(pd.DataFrame(harmonised("A", 2024, values)))
-    assert m.iloc[0]["nursery_places_per_100"] == pytest.approx(5.0)
-
-
-def test_change_between():
-    metrics = pd.DataFrame({"county_id": ["A", "A"], "year": [2014, 2024], "gfr": [40.0, 30.0]})
-    out = change_between(metrics, "gfr", 2014, 2024).iloc[0]
-    assert (out["value_y0"], out["value_y1"], out["abs_change"], out["pct_change"]) == (40.0, 30.0, -10.0, -25.0)
-
-
-def test_subregion_gfr_sums_before_dividing():
-    metrics = pd.DataFrame(
-        {"county_id": ["A", "B"], "year": [2024, 2024], "births": [10.0, 90.0], "women_15_49": [100.0, 300.0]}
-    )
-    counties = pd.DataFrame({"county_id": ["A", "B"], "subregion_id": ["S", "S"]})
-    out = subregion_gfr(metrics, counties).iloc[0]
-    assert out["gfr"] == pytest.approx(250.0)   # 100/400*1000, not mean(100, 300)=200
-
-
-def test_spearman_perfect_rank():
-    sub = pd.DataFrame({"subregion_id": list("abcd"), "year": [2024] * 4, "gfr": [30.0, 35.0, 40.0, 50.0]})
-    tfr = pd.DataFrame({"subregion_id": list("abcd"), "year": [2024] * 4, "tfr": [1.0, 1.1, 1.2, 1.5]})
-    merged, rho = validate_against_tfr(sub, tfr)
-    assert len(merged) == 4
-    assert rho == pytest.approx(1.0)
 
 
 def test_nursery_indicator_per_1000_converted_to_per_100():

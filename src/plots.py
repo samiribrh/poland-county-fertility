@@ -33,15 +33,17 @@ LABELS = {
 }
 
 
-# Polish letters sort right after their Latin base letter (Ł after L, Ś after S, ...).
-_POLISH_ORDER = str.maketrans({"Ą": "Az", "Ć": "Cz", "Ę": "Ez", "Ł": "Lz", "Ń": "Nz", "Ó": "Oz",
-                               "Ś": "Sz", "Ź": "Zy", "Ż": "Zz", "ą": "az", "ć": "cz", "ę": "ez",
-                               "ł": "lz", "ń": "nz", "ó": "oz", "ś": "sz", "ź": "zy", "ż": "zz"})
+# Polish alphabet: each accented letter comes after ALL words of its base letter
+# (sztumski < szydłowiecki < świdnicki). "~" sorts after every ASCII letter, so
+# "Ś" → "S~" places it between S and T. Ź before Ż: "Z~" < "Z~~".
+_POLISH_ORDER = str.maketrans({"Ą": "A~", "Ć": "C~", "Ę": "E~", "Ł": "L~", "Ń": "N~", "Ó": "O~",
+                               "Ś": "S~", "Ź": "Z~", "Ż": "Z~~", "ą": "a~", "ć": "c~", "ę": "e~",
+                               "ł": "l~", "ń": "n~", "ó": "o~", "ś": "s~", "ź": "z~", "ż": "z~~"})
 
 
 def polish_sort_key(name: str) -> str:
     """Sort key giving Polish alphabetical order for voivodeship/county names."""
-    return name.translate(_POLISH_ORDER)
+    return name.translate(_POLISH_ORDER).lower()
 
 
 def _style() -> None:

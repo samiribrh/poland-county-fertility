@@ -108,3 +108,13 @@ def test_non_json_response_raises_readable_error(tmp_path):
     client, _ = make_client(tmp_path, [Broken(None, 200)])
     with pytest.raises(RuntimeError, match="not valid JSON"):
         client.get("units", {})
+
+
+def test_http_error_is_raised_and_never_cached(tmp_path):
+    from src.bdl_client import BDLError, RequestFailed
+
+    client, _ = make_client(tmp_path, [FakeResponse({"message": "Not found"}, 404)])
+    with pytest.raises(RequestFailed):
+        client.get("data/by-variable/1", {})
+    assert list(tmp_path.iterdir()) == []
+    assert issubclass(RequestFailed, BDLError) and issubclass(QuotaExceeded, BDLError)

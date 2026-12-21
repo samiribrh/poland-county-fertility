@@ -170,3 +170,9 @@ def test_validation_plot_can_show_standardised_measure(validation):
     df = validation.assign(sfr=validation["gfr"] / 30)
     fig = plots.plot_tfr_validation(df, rho=0.97, y="sfr")
     assert "age-standardised" in fig.axes[0].get_title()
+
+
+def test_polish_sort_puts_s_words_before_s_acute():
+    names = ["Powiat świdnicki", "Powiat szydłowiecki", "Powiat sztumski", "Powiat łowicki", "Powiat lubański"]
+    assert sorted(names, key=plots.polish_sort_key) == [
+        "Powiat lubański", "Powiat łowicki", "Powiat sztumski", "Powiat szydłowiecki", "Powiat świdnicki"]

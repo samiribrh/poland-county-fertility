@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 import pandas as pd
@@ -23,7 +24,8 @@ def _is_valid_database(path: Path) -> bool:
     if not path.exists() or path.stat().st_size == 0:
         return False
     try:
-        with sqlite3.connect(f"file:{path}?mode=ro", uri=True) as conn:
+        # closing(...) really closes the file; "with sqlite3.connect()" alone only commits
+        with closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as conn:
             return conn.execute(
                 "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='county_metrics'"
             ).fetchone()[0] == 1
@@ -44,7 +46,12 @@ def ensure_database(path: Path | str, url: str) -> Path:
     response = requests.get(url, timeout=120)
     response.raise_for_status()
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(response.content)
+    tmp = path.with_suffix(".download")
+    tmp.write_bytes(response.content)
+    if not _is_valid_database(tmp):            # e.g. an HTML error page or a cut-off download
+        tmp.unlink()
+        raise ValueError(f"The file downloaded from {url} is not the project database.")
+    tmp.replace(path)
     return path
 
 

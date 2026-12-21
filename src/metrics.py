@@ -1,8 +1,9 @@
-"""Demographic metrics per county and year, plus validation against official TFR.
+"""Demographic metrics per county and year.
 
-Headline metric: General Fertility Rate (GFR) = live births per 1000 women aged
-15–49. It is better than the crude birth rate (births per 1000 people) because
-it does not punish counties for simply having many old people.
+GFR (general fertility rate) = live births per 1000 women aged 15–49. Unlike the
+crude birth rate it ignores the population outside 15–49, but it still depends
+on the age structure WITHIN 15–49; the age-standardised ratio (SFR, see
+src/standardise.py) removes that too.
 """
 
 from __future__ import annotations
@@ -42,7 +43,7 @@ def build_county_metrics(obs_h: pd.DataFrame, asfr: pd.DataFrame | None = None) 
     wide = obs_h.pivot_table(
         index=["county_id", "year"], columns="variable", values="value", aggfunc="first", dropna=False
     )
-    for col in PASS_THROUGH + WOMEN_GROUPS + ["nursery_places", "children_0_2", "nursery_places_per_1000"]:
+    for col in PASS_THROUGH + WOMEN_GROUPS + ["nursery_places_per_1000"]:
         if col not in wide.columns:
             wide[col] = np.nan
 
@@ -50,41 +51,11 @@ def build_county_metrics(obs_h: pd.DataFrame, asfr: pd.DataFrame | None = None) 
     wide["women_15_49"] = wide[WOMEN_GROUPS].sum(axis=1, min_count=len(WOMEN_GROUPS))
     wide["gfr"] = gfr(wide["births"], wide["women_15_49"])
     wide["crude_birth_rate"] = wide["births"] / wide["population"].where(wide["population"] > 0) * 1000
-    children = wide["children_0_2"].where(wide["children_0_2"] > 0)
-    from_counts = wide["nursery_places"] / children * 100
-    # GUS publishes the indicator per 1000 children up to 3; prefer it when present
-    wide["nursery_places_per_100"] = (wide["nursery_places_per_1000"] / 10).fillna(from_counts)
+    # GUS publishes nursery places per 1000 children under 3; we show it per 100
+    wide["nursery_places_per_100"] = wide["nursery_places_per_1000"] / 10
     wide = wide.reset_index()
     if asfr is not None:
         wide = standardised_rates(wide, asfr)
     else:
         wide[["expected_births", "sfr", "tfr_std"]] = np.nan
     return wide[METRIC_COLUMNS]
-
-
-def change_between(metrics: pd.DataFrame, col: str, y0: int, y1: int) -> pd.DataFrame:
-    """Absolute and % change of ``col`` between two years, per county."""
-    a = metrics[metrics["year"] == y0].set_index("county_id")[col].rename("value_y0")
-    b = metrics[metrics["year"] == y1].set_index("county_id")[col].rename("value_y1")
-    out = pd.concat([a, b], axis=1)
-    out["abs_change"] = out["value_y1"] - out["value_y0"]
-    out["pct_change"] = out["abs_change"] / out["value_y0"].where(out["value_y0"] != 0) * 100
-    return out.reset_index().rename(columns={"index": "county_id"})
-
-
-def subregion_gfr(metrics: pd.DataFrame, counties: pd.DataFrame) -> pd.DataFrame:
-    """GFR per subregion: sum births and women first, then divide (never average rates)."""
-    df = metrics.merge(counties[["county_id", "subregion_id"]], on="county_id")
-    sums = df.groupby(["subregion_id", "year"])[["births", "women_15_49"]].sum(min_count=1).reset_index()
-    sums["gfr"] = gfr(sums["births"], sums["women_15_49"])
-    return sums
-
-
-def validate_against_tfr(sub_gfr: pd.DataFrame, tfr: pd.DataFrame) -> tuple[pd.DataFrame, float]:
-    """Join our subregion GFR with official TFR; Spearman rank correlation for the latest common year."""
-    merged = sub_gfr.merge(tfr, on=["subregion_id", "year"]).dropna(subset=["gfr", "tfr"])
-    if merged.empty:
-        return merged, float("nan")
-    latest = merged[merged["year"] == merged["year"].max()]
-    rho = latest[["gfr", "tfr"]].corr(method="spearman").loc["gfr", "tfr"]
-    return latest.reset_index(drop=True), float(rho)

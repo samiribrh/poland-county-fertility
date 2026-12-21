@@ -4,7 +4,7 @@ import json
 
 import pandas as pd
 
-from src.geo import attach_values, load_geojson, values_by_teryt
+from src.geo import load_geojson, values_by_teryt
 
 
 def tiny_geojson(codes):
@@ -18,19 +18,6 @@ def tiny_geojson(codes):
     }
 
 
-def test_unmatched_codes_reported():
-    values = pd.DataFrame({"teryt": ["1201"], "value": [30.0]})
-    geo, unmatched = attach_values(tiny_geojson(["1201", "9999"]), values)
-    assert unmatched == ["9999"]
-    props = {f["properties"]["terc"]: f["properties"] for f in geo["features"]}
-    assert props["1201"]["value"] == 30.0
-    assert props["9999"]["value"] is None      # drawn grey, not dropped
-
-
-def test_attach_values_does_not_mutate_input():
-    original = tiny_geojson(["1201"])
-    attach_values(original, pd.DataFrame({"teryt": ["1201"], "value": [1.0]}))
-    assert "value" not in original["features"][0]["properties"]
 
 
 def test_values_by_teryt_paints_merged_city_like_its_county():

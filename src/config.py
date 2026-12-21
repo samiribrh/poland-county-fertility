@@ -66,7 +66,6 @@ STITCHED_VARIABLES: dict[str, list[tuple[int, int, int]]] = {
     # places in nurseries (+wards) and children's clubs per 1000 children up to age 3 (P3227)
     "nursery_places_per_1000": [(745255, 2014, 2021), (1649860, 2022, 2025)],
 }
-NURSERY_SERIES_BREAK: int = 2022   # "nursery wards" leave the definition from 2022
 
 # Women by 5-year age group (subject P2137, sex = females); 2002-2024.
 WOMEN_AGE_VARIABLES: dict[str, int] = {
@@ -126,7 +125,7 @@ TFR_VARIABLE: int | None = 59049
 # (territorial harmonisation) these are SUMMED. Everything else (rates,
 # indices) is combined with a population-weighted mean.
 COUNT_VARIABLES: set[str] = {
-    "births", "population", "children_0_2", "nursery_places",
+    "births", "population",
     "women_15_19", "women_20_24", "women_25_29", "women_30_34",
     "women_35_39", "women_40_44", "women_45_49",
 }

@@ -160,3 +160,18 @@ def test_national_has_tfr_from_age_specific_rates(fixture_db):
 
     df = load_national(connect(fixture_db)).set_index("year")
     assert df.loc[2024, "tfr"] == pytest.approx(5 * (0.01 + 0.04 + 0.09 + 0.08 + 0.03 + 0.006 + 0.0004))
+
+
+def test_ensure_database_rejects_a_download_that_is_not_a_database(tmp_path, monkeypatch, fixture_db):
+    from src.db import ensure_database
+
+    target = tmp_path / "project.db"
+
+    class Resp:
+        content = b"<html>404</html>"
+        def raise_for_status(self): pass
+
+    monkeypatch.setattr("src.db.requests.get", lambda url, timeout: Resp())
+    with pytest.raises(ValueError):
+        ensure_database(target, "http://example.invalid/project.db")
+    assert not target.exists()                      # nothing half-written left behind

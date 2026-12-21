@@ -7,7 +7,6 @@ counties are matched to polygons through that code.
 
 from __future__ import annotations
 
-import copy
 import json
 from pathlib import Path
 
@@ -42,26 +41,8 @@ def values_by_teryt(metrics: pd.DataFrame, unit_map: pd.DataFrame) -> pd.DataFra
     return merged[["teryt", "value"]].drop_duplicates("teryt")
 
 
-def attach_values(geojson: dict, values: pd.DataFrame, key: str = "teryt") -> tuple[dict, list[str]]:
-    """Copy the GeoJSON and set ``properties.value`` on each polygon.
 
-    Polygons without a value get ``None`` (drawn grey) and are listed as unmatched.
-    """
-    lookup = dict(zip(values[key], values["value"]))
-    out = copy.deepcopy(geojson)
-    unmatched = []
-    for feature in out["features"]:
-        code = feature["properties"][KEY_PROPERTY]
-        value = lookup.get(code)
-        if value is None or pd.isna(value):
-            feature["properties"]["value"] = None
-            unmatched.append(code)
-        else:
-            feature["properties"]["value"] = float(value)
-    return out, unmatched
-
-
-def choropleth_figure(geojson: dict, values: pd.DataFrame, label: str):
+def choropleth_figure(geojson: dict, values: pd.DataFrame, label: str) -> "go.Figure | None":
     """Two-layer county map: every polygon grey underneath, counties with a value coloured on top.
 
     Returns None when no county has a value (e.g. a series that starts later),
