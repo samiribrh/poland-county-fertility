@@ -21,6 +21,7 @@ from src import config, geo, plots
 from src.db import connect, ensure_database, load_metrics_named, load_national, run_query
 from src.logic import detect_anomalies
 from src.standardise import decompose_from_tables
+from src.transform import availability_summary
 
 st.set_page_config(page_title="Where are Polish babies still born?", page_icon="📉", layout="wide")
 
@@ -455,11 +456,19 @@ with tabs[6]:
         st.markdown("**Possible municipality transfers (women 15–49 jump >10%)**")
         st.dataframe(pd.DataFrame(transfers, columns=["County", "Year"]), hide_index=True)
         st.caption("Part of a county moved to its neighbour (e.g. Zielona Góra 2015).")
-    st.subheader("Coverage: share of counties with a value")
-    coverage = metrics[list(METRICS)].notna().groupby(metrics["year"]).mean()
-    coverage.index = coverage.index.astype(str)
-    st.dataframe(coverage, width="stretch",
-                 column_config={c: st.column_config.NumberColumn(SHORT[c], format="%.2f") for c in METRICS})
+    st.subheader("Data availability")
+    sources = ["births", "women_15_49", "population", "wage_index", "unemployment", "nursery_places_per_100",
+               "dwellings_per_1000", "net_migration", "urban_share"]
+    availability = availability_summary(metrics, sources)
+    reasons = (data["missing"].groupby("variable")
+               .apply(lambda g: "; ".join(f"{p.replace('_', ' ')} ({n})" for p, n in zip(g["policy"], g["n"])),
+                      include_groups=False))
+    availability["flagged by GUS"] = availability["variable"].map(reasons).fillna("–")
+    availability["variable"] = availability["variable"].map(lambda v: SHORT.get(v, v))
+    table(availability, hide_index=True)
+    st.caption("Years before a series starts are simply not published at county level. GFR, SFR and the crude "
+               "birth rate are computed from births and population, so they have no gaps of their own. Gaps count "
+               "the 379 analysis counties; GUS flags count the 380 units it publishes (Wałbrzych city separately).")
 
 # --- About ------------------------------------------------------------------
 with tabs[7]:

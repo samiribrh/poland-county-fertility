@@ -85,3 +85,25 @@ def missing_report(df: pd.DataFrame) -> pd.DataFrame:
         .reset_index(name="n")
         .sort_values(["variable", "year", "reason"], ignore_index=True)
     )
+
+
+def availability_summary(panel: pd.DataFrame, columns: list[str]) -> pd.DataFrame:
+    """One row per variable: the years it exists and the gaps inside that period.
+
+    ``panel`` has one row per county and year. A year counts as available if any
+    county has a value; a gap is a missing county-year inside the available period.
+    """
+    n_counties = panel["county_id"].nunique()
+    rows = []
+    for col in columns:
+        has_value = panel[col].notna()
+        years_with_data = sorted(panel.loc[has_value, "year"].unique())
+        if not years_with_data:
+            rows.append({"variable": col, "available": "never", "gaps": "–"})
+            continue
+        first, last = years_with_data[0], years_with_data[-1]
+        inside = panel[panel["year"].between(first, last)]
+        missing = inside[inside[col].isna()].groupby("year").size()
+        gaps = [f"{year}: {n} of {n_counties} counties" for year, n in missing.items()]
+        rows.append({"variable": col, "available": f"{first}–{last}", "gaps": "; ".join(gaps) or "none"})
+    return pd.DataFrame(rows, columns=["variable", "available", "gaps"])

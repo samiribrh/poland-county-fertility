@@ -90,3 +90,21 @@ def test_missing_report_counts():
 def test_territorial_and_aggregate_flags_become_missing():
     assert _same(apply_flag_policy(15, 2.0), (float("nan"), "territorial"))
     assert _same(apply_flag_policy(97, 2.0), (float("nan"), "aggregate_double_count"))
+
+
+def test_availability_summary_one_row_per_variable():
+    from src.transform import availability_summary
+
+    panel = pd.DataFrame({
+        "county_id": ["a", "b"] * 4,
+        "year": [2010, 2010, 2011, 2011, 2012, 2012, 2013, 2013],
+        "births": [1.0] * 8,
+        "unemployment": [math.nan, math.nan, 5.0, 6.0, 5.0, 6.0, 5.0, 6.0],     # series starts 2011
+        "net_migration": [1.0, 1.0, math.nan, math.nan, 1.0, 1.0, 1.0, math.nan],  # gap in 2011 + one value
+    })
+    out = availability_summary(panel, ["births", "unemployment", "net_migration"]).set_index("variable")
+    assert out.loc["births", "available"] == "2010–2013"
+    assert out.loc["births", "gaps"] == "none"
+    assert out.loc["unemployment", "available"] == "2011–2013"
+    assert out.loc["unemployment", "gaps"] == "none"
+    assert out.loc["net_migration", "gaps"] == "2011: 2 of 2 counties; 2013: 1 of 2 counties"
