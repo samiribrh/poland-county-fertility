@@ -166,3 +166,13 @@ TYPOLOGY: dict[str, float] = {
     "boundary_jump_pct": 10.0,         # women 15-49 jump: possible municipality transfer
     "small_county_births": 300.0,      # fewer births a year on average -> grade at most B
 }
+
+
+# --- County map (figure 10 and the notebook use the same title and labels) ---------------
+# The spatial pattern was read off the 2025 map; the code cannot describe geography itself.
+SFR_MAP_TITLE: str = (f"Fertility relative to Poland, {LAST_YEAR}: high east of Warsaw, around Poznań, in southern "
+                      "Małopolska and Kashubia;\nlow along the western border and in the Sudetes, the north and the "
+                      "far south-east")
+MAP_PLACE_LABELS: dict[str, str] = {"1465": "Warszawa", "1261": "Kraków", "3064": "Poznań", "2261": "Gdańsk",
+                                    "0264": "Wrocław", "2061": "Białystok", "3262": "Szczecin", "0663": "Lublin",
+                                    "1863": "Rzeszów", "2862": "Olsztyn"}

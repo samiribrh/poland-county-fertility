@@ -56,10 +56,11 @@ def region_outlines(geojson: dict, digits: int = 2) -> list[tuple[tuple[float, f
         polygons = [geometry["coordinates"]] if geometry["type"] == "Polygon" else geometry["coordinates"]
         counter = edges_by_region.setdefault(region, Counter())
         for polygon in polygons:
-            ring = [tuple(round(c, 6) for c in point[:2]) for point in polygon[0]]
-            for a, b in zip(ring, ring[1:]):
-                if a != b:
-                    counter[tuple(sorted((a, b)))] += 1
+            for raw_ring in polygon:                   # outer ring and holes (a city inside its land county)
+                ring = [tuple(round(c, 6) for c in point[:2]) for point in raw_ring]
+                for a, b in zip(ring, ring[1:]):
+                    if a != b:
+                        counter[tuple(sorted((a, b)))] += 1
     outline = {edge for counter in edges_by_region.values() for edge, n in counter.items() if n == 1}
     return sorted(outline)
 

@@ -104,6 +104,6 @@ def availability_summary(panel: pd.DataFrame, columns: list[str]) -> pd.DataFram
         first, last = years_with_data[0], years_with_data[-1]
         inside = panel[panel["year"].between(first, last)]
         missing = inside[inside[col].isna()].groupby("year").size()
-        gaps = [f"{year}: {n} of {n_counties} counties" for year, n in missing.items()]
+        gaps = [f"{year}: missing for {n} of {n_counties} counties" for year, n in missing.items()]
         rows.append({"variable": col, "available": f"{first}–{last}", "gaps": "; ".join(gaps) or "none"})
     return pd.DataFrame(rows, columns=["variable", "available", "gaps"])

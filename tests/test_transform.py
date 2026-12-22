@@ -107,4 +107,4 @@ def test_availability_summary_one_row_per_variable():
     assert out.loc["births", "gaps"] == "none"
     assert out.loc["unemployment", "available"] == "2011–2013"
     assert out.loc["unemployment", "gaps"] == "none"
-    assert out.loc["net_migration", "gaps"] == "2011: 2 of 2 counties; 2013: 1 of 2 counties"
+    assert out.loc["net_migration", "gaps"] == "2011: missing for 2 of 2 counties; 2013: missing for 1 of 2 counties"

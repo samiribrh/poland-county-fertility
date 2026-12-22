@@ -27,7 +27,7 @@ matplotlib.use("Agg")
 import pandas as pd
 from dotenv import load_dotenv
 
-from src import plots
+from src import config, plots
 from src.areas import adjacency, area_types, rebasing_effect
 from src.bdl_client import BDLClient
 from src.config import (
@@ -270,10 +270,8 @@ def main(refresh: bool = False) -> None:
                 "09_births_decomposition": plots.plot_births_decomposition(decomposition, DECOMPOSITION_START,
                                                                            LAST_YEAR),
                 "10_sfr_map": plots.plot_county_map(
-                    borders, map_values, "Age-standardised fertility (SFR, Poland = 1)",
-                    f"Fertility relative to Poland, {LAST_YEAR}: high east of Warsaw, around Poznań, in southern "
-                    "Małopolska and Kashubia;\nlow along the western border and in the south-west, the north and "
-                    "the far south-east", center=1.0, limits=(0.7, 1.3)),
+                    borders, map_values, "Age-standardised fertility (SFR, Poland = 1)", config.SFR_MAP_TITLE,
+                    center=1.0, limits=(0.7, 1.3), outlines=True, place_labels=config.MAP_PLACE_LABELS),
             }
             plots.save_all(figs, FIG_DIR)
             last = national.set_index("year").loc[LAST_YEAR]

@@ -126,3 +126,15 @@ def test_choropleth_draws_voivodeship_outlines():
     values = pd.DataFrame({"teryt": ["1201"], "value": [1.0]})
     fig = choropleth_figure(squares([("1201", 0), ("1401", 1)]), values, "SFR", outlines=True)
     assert fig.data[-1].type == "scattergeo" and fig.data[-1].mode == "lines"
+
+
+def test_region_outlines_ignore_a_city_inside_its_land_county():
+    from src.geo import region_outlines
+
+    hole = [[1, 1], [2, 1], [2, 2], [1, 2], [1, 1]]
+    land = {"type": "Feature", "properties": {"terc": "1206", "name": "land"},
+            "geometry": {"type": "Polygon", "coordinates": [[[0, 0], [3, 0], [3, 3], [0, 3], [0, 0]], hole]}}
+    city = {"type": "Feature", "properties": {"terc": "1261", "name": "city"},
+            "geometry": {"type": "Polygon", "coordinates": [hole]}}
+    edges = {tuple(sorted(e)) for e in region_outlines({"type": "FeatureCollection", "features": [land, city]})}
+    assert ((1, 1), (2, 1)) not in edges and len(edges) == 4

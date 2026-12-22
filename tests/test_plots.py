@@ -353,3 +353,59 @@ def test_distribution_uses_common_bins(metrics_named):
     ax = plots.plot_distribution(metrics_named, (2014, 2025)).axes[0]
     widths = {round(p.get_width(), 9) for p in ax.patches if p.get_width() > 0}
     assert len(widths) == 1
+
+
+def test_small_multiples_never_calls_a_fall_a_rise(voiv_by_year):
+    falling = voiv_by_year.assign(sfr=voiv_by_year["sfr"] - (voiv_by_year["year"] - 2002) * 0.004
+                                  * voiv_by_year["voivodeship"].map({"Małopolskie": 1, "Mazowieckie": 3, "Śląskie": 2}))
+    title = plots.plot_voiv_small_multiples(falling)._suptitle.get_text()
+    assert "rise" not in title and "smallest fall Małopolskie" in title
+
+
+def test_small_multiples_quote_the_census_base_step(voiv_by_year):
+    trending = voiv_by_year.assign(sfr=voiv_by_year["sfr"] + (voiv_by_year["year"] - 2002) * 0.004
+                                   * voiv_by_year["voivodeship"].map({"Małopolskie": -1, "Mazowieckie": 1, "Śląskie": 0}))
+    title = plots.plot_voiv_small_multiples(trending)._suptitle.get_text()
+    assert title.count("→") >= 4                    # 2002 → 2020 → 2025 for the two movers
+
+
+def test_relationship_names_groups_when_sign_differs(metrics_named):
+    df = metrics_named.copy()
+    metro = df["area_type"] == "Metro core"
+    df.loc[metro, "sfr"] = 2 - df.loc[metro, "dwellings_per_1000"] / 10           # negative inside metro cores
+    df.loc[~metro, "sfr"] = df.loc[~metro, "dwellings_per_1000"] / 10             # positive elsewhere
+    title = plots.plot_relationship(df, 2025).axes[0].get_title()
+    assert "metro cores" in title and "-0.00" not in title
+
+
+def test_decomposition_title_compares_areas(decomposition):
+    two_areas = pd.concat([decomposition, decomposition.iloc[[1]].assign(group="Periphery", share_women=-15.0,
+                                                                           births_change_pct=-35.0)])
+    title = plots.plot_births_decomposition(two_areas, 2020, 2025)._suptitle.get_text()
+    assert "number of women" in title
+
+
+def test_map_draws_region_outlines(geojson):
+    values = pd.DataFrame({"teryt": ["1201", "1202"], "value": [0.9, 1.2]})
+    fig = plots.plot_county_map(geojson, values, "SFR", "Map", center=1.0, outlines=True)
+    assert len(fig.axes[0].collections) == 2
+
+
+def test_year_ticks_start_inside_the_data(national):
+    fig = plots.plot_national_trend(national)
+    ticks = [t for t in fig.axes[1].get_xticks() if fig.axes[1].get_xlim()[0] <= t <= fig.axes[1].get_xlim()[1]]
+    assert min(ticks) >= 2002 and max(ticks) == 2025
+
+
+def test_voivodeship_extremes_show_births():
+    df = pd.DataFrame({"voivodeship": ["A"] * 5, "name": [f"Powiat {i}" for i in range(5)], "year": 2025,
+                       "sfr": [0.5, 0.9, 1.0, 1.1, 1.5], "births": [90, 300, 400, 500, 1600],
+                       "expected_births": [180, 333, 400, 455, 1067]})
+    texts = [t.get_text() for t in plots.plot_by_voivodeship(df, 2025).axes[0].texts]
+    assert any("90 births" in t for t in texts)
+
+
+def test_distribution_uses_fewer_bins_for_few_counties(metrics_named):
+    few = metrics_named[metrics_named["county_id"].isin([f"c{i}" for i in range(20)])]
+    ax = plots.plot_distribution(few, (2014, 2025)).axes[0]
+    assert len([p for p in ax.patches if p.get_height() > 0]) <= 2 * 10
