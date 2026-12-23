@@ -381,11 +381,10 @@ def plot_relationship(metrics_named: pd.DataFrame, year: int, x: str = "dwelling
     if len(within) > 1:
         low, high = min(within, key=within.get), max(within, key=within.get)
         if within[low] <= -0.3 and within[high] >= 0.3:                # both clearly non-zero
-            inside = (f"; inside area types the sign differs ({PLURAL[high]} +{format_r(within[high])}, "
+            inside = (f"; inside area types the sign differs ({PLURAL[high]} {format_r(within[high])}, "
                       f"n = {sizes[high]}; {PLURAL[low]} {format_r(within[low])}, n = {sizes[low]})")
         else:
-            signed = lambda v: ("+" if v >= 0.005 else "") + format_r(v)
-            inside = f"; rank correlation within area types {signed(within[low])} to {signed(within[high])}"
+            inside = f"; rank correlation within area types {format_r(within[low])} to {format_r(within[high])}"
     ax.set_title(_wrap(f"{name} and fertility, {year}: r = {format_r(r)} (n = {len(df)}){inside}", 95), fontsize=11)
     ax.legend(frameon=True, framealpha=0.9, fontsize=9, loc="best")
     return fig
@@ -410,7 +409,7 @@ def plot_associations(table: pd.DataFrame, year: int, n: int = 379, strong: floa
     band = 1.96 / np.sqrt(n)
     ax.axvspan(-band, band, color=GRID, alpha=0.5, zorder=0)
     ax.set_yticks(positions, df.index)
-    ax.set(xlabel=f"Correlation with SFR (grey band |r| < {band:.2f}: not distinguishable from 0 with n = {n})",
+    ax.set(xlabel=f"Correlation with SFR (grey band |r| < {band:.2f}: not distinguishable from 0 with n = {n}; wider in reality, as neighbouring counties are alike)",
            xlim=(-0.8, 0.8))
     short = {v: v.split(" (")[0].split(" per ")[0].split(" /")[0].split(" %")[0] for v in df.index}
     plus = [short[v] for v, r in df["controlled"].sort_values(ascending=False).items() if r >= strong]

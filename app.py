@@ -751,8 +751,9 @@ with tabs[3]:
         st.plotly_chart(trend_fig, width="stretch")
         st.caption(f"Dashed lines = census rebasings; the thin line marks {assoc_year}. A correlation that grows "
                    f"during a census period and drops at the rebasing, as in {CENSUS_BASE} (the {config.CENSUS_REBASING_YEARS[0]} "
-                   "rebasing changed little), is what registration drift produces: newcomers to growing counties are registered "
-                   "late, so their fertility looks higher every year until the census corrects it. Part of any "
+                   "rebasing changed little), is what registration drift produces: newcomers to growing counties often "
+                   "register around the time of a birth, and emigrants stay registered while their births happen "
+                   "abroad, so measured fertility moves further every year until the census corrects it. Part of any "
                    "rise within a census period may therefore be drift; the year right after a rebasing is the "
                    "cleanest comparison.")
 

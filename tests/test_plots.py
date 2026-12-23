@@ -477,3 +477,10 @@ def test_map_colourbar_shows_the_limits(geojson):
     fig = plots.plot_county_map(geojson, values, "SFR", "Map", center=1.0, limits=(0.7, 1.3))
     ticks = fig.axes[1].get_xticks()
     assert min(abs(t - 1.3) for t in ticks) < 1e-9 and min(abs(t - 0.7) for t in ticks) < 1e-9
+
+
+def test_relationship_title_has_no_double_signs(metrics_named):
+    df = metrics_named.copy()
+    df["sfr"] = df["dwellings_per_1000"] / 10 + rng.normal(0, 0.01, len(df))     # positive in every group
+    title = plots.plot_relationship(df, 2025).axes[0].get_title()
+    assert "++" not in title and "+−" not in title and "+-" not in title
