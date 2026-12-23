@@ -16,18 +16,47 @@ import matplotlib
 
 matplotlib.use("Agg")
 
+import importlib
+import os
+import sys
+
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-from src import config, geo, plots
+
+def reload_changed_modules() -> None:
+    """Reload any ``src`` module whose file changed since it was imported.
+
+    After a git pull, Streamlit Community Cloud runs the new app.py but keeps the ``src`` modules it
+    imported earlier, so app.py can ask for a function the cached module does not have yet
+    (ImportError) until the app is rebooted by hand. config is reloaded first: other modules import
+    values from it.
+    """
+    loaded = sorted((name for name in sys.modules if name.startswith("src.")), key=lambda n: n != "src.config")
+    for name in loaded:
+        module = sys.modules[name]
+        path = getattr(module, "__file__", None)
+        if not path or not os.path.exists(path):
+            continue
+        stamp = os.path.getmtime(path)
+        if getattr(module, "_file_mtime", stamp) != stamp:
+            module = importlib.reload(module)
+        module._file_mtime = stamp
+
+
+reload_changed_modules()
+
+from src import config, geo, plots  # noqa: E402 - after the reload above
 from src.db import connect, ensure_database, load_metrics_named, load_national, run_query
 from src.logic import detect_anomalies, relative_jumps
 from src.metrics import association_table
 from src.standardise import decompose_from_tables
 from src.transform import availability_summary
+
+reload_changed_modules()                          # stamp the file times of the modules just imported
 
 st.set_page_config(page_title="Where are Polish babies still born?", page_icon="📉", layout="wide")
 
