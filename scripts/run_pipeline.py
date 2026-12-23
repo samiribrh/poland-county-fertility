@@ -259,7 +259,7 @@ def main(refresh: bool = False) -> None:
                 "01_sfr_distribution": plots.plot_distribution(named, (2020, LAST_YEAR)),
                 "02_sfr_by_voivodeship": plots.plot_by_voivodeship(named, LAST_YEAR),
                 "03_area_types": plots.plot_area_type_trends(run_query(conn, "area_type_trend"),
-                                                             list(CENSUS_REBASING_YEARS[-1:]),
+                                                             list(CENSUS_REBASING_YEARS),
                                                              national.set_index("year")["births"]),
                 "04_national_trend": plots.plot_national_trend(
                     national.assign(tfr=national["official_tfr"].fillna(national["tfr"])),

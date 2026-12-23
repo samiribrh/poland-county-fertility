@@ -71,8 +71,15 @@ def _style() -> None:
 
 
 def format_r(value: float) -> str:
-    """Correlation as text, never '-0.00'."""
-    return f"{0.0 if abs(value) < 0.005 else value:.2f}"
+    """Correlation as text with its sign, never '-0.00' (e.g. '+0.43', '−0.37', '0.00')."""
+    if abs(value) < 0.005:
+        return "0.00"
+    return f"{'+' if value > 0 else '−'}{abs(value):.2f}"
+
+
+def _minus(text: str) -> str:
+    """Typographic minus sign in labels."""
+    return text.replace("-", "−")
 
 
 def _year_ticks(ax, first: int, last: int) -> None:
@@ -111,7 +118,7 @@ def plot_distribution(metrics: pd.DataFrame, years: tuple[int, int], col: str = 
     if col == "sfr":
         ax1.axvline(1.0, color=INK_2, linewidth=0.8)
     ax1.set(xlabel=LABELS.get(col, col), ylabel="Density")
-    ax1.legend(title="Year (coefficient of variation)", frameon=False)
+    ax1.legend(title="Year (coefficient of variation)", frameon=True, framealpha=0.9, loc="best")
     ax2.plot(cv_by_year.index, cv_by_year.values, color=BLUE, marker="o", markersize=3)
     for year in [y for y in break_years if cv_by_year.index.min() <= y <= cv_by_year.index.max()]:
         ax2.axvline(year - BREAK_OFFSET, color=NEUTRAL, linestyle="--", linewidth=1)
@@ -120,8 +127,8 @@ def plot_distribution(metrics: pd.DataFrame, years: tuple[int, int], col: str = 
     ax2.set_title("spread between counties each year (dashed: census rebasing)", fontsize=10,
                   fontweight="normal", color=INK_2)
     step = cv_by_year[last] - cv_by_year[first]
-    verb = ("spread unchanged" if abs(step) < 0.01 else "drifted apart" if step > 0 else "converged")
-    head = f"Counties {verb}" if verb != "spread unchanged" else "Spread between counties unchanged"
+    verb = "unchanged" if abs(step) < 0.01 else "widened" if step > 0 else "narrowed"
+    head = f"Spread between counties {verb}"
     fig.suptitle(f"{head} {first}–{last}: CV {cv_by_year[first]:.3f} → {cv_by_year[last]:.3f}"
                  if abs(step) < 0.01 else
                  f"{head} {first}–{last}: CV {cv_by_year[first]:.2f} → {cv_by_year[last]:.2f}", fontweight="bold")
@@ -232,7 +239,7 @@ def plot_area_type_trends(areas: pd.DataFrame, break_years: list[int] | None = N
     else:                                   # one panel: its own title carries the message, plus a legend
         ax2.legend(frameon=False, fontsize=9, loc="upper center", bbox_to_anchor=(0.5, -0.08), ncol=4)
         if len(present) == 1:
-            fig.suptitle(f"Fertility relative to Poland, {first}–{last} (compare from {since})", fontweight="bold")
+            pass                            # the panel title already states the message
     fig.tight_layout()
     return fig
 
@@ -327,8 +334,12 @@ def plot_voiv_small_multiples(voiv_by_year: pd.DataFrame, break_year: int | None
             title = (f"Relative to Poland {first}{f'→{base}' if with_base else ''}→{last}: {low_word} {low} ({path(low)}), "
                      f"{high_word} {high} ({path(high)})")
             if with_base:
-                recent = (wide.loc[last] - wide.loc[base]).abs().max()
-                title += f";\nsince the {base} census base every voivodeship moved by at most {recent:.2f}"
+                # since the rebasing: pooled first and last three years (a single year such as 2020 is noisy)
+                early = wide.loc[[y for y in wide.index if base <= y < base + 3]].mean()
+                late = wide.loc[[y for y in wide.index if y > last - 3]].mean()
+                recent = (late - early).abs().max()
+                title += (f";\nsince the {base} census base (pooled {base}–{str(base + 2)[-2:]} → "
+                          f"{last - 2}–{str(last)[-2:]}) voivodeships moved up to {recent:.2f}")
     grid.figure.suptitle(_wrap(title, 105), fontweight="bold", fontsize=11)
     grid.figure.tight_layout()
     return grid.figure
@@ -456,7 +467,7 @@ def plot_births_decomposition(decomposition: pd.DataFrame, y0: int, y1: int) -> 
     order = ["Poland", "Selected counties"] + AREA_ORDER
     df = decomposition.assign(rank=decomposition["group"].map(lambda g: order.index(g) if g in order else 99))
     df = df.sort_values("rank").iloc[::-1].reset_index(drop=True)
-    labels = [f"{g}  ({c:+.0f}% births)" for g, c in zip(df["group"], df["births_change_pct"])]
+    labels = [_minus(f"{g}  ({c:+.0f}% births)") for g, c in zip(df["group"], df["births_change_pct"])]
     fig, ax = plt.subplots(figsize=(9, 0.6 * len(df) + 2.4))
     left_pos = pd.Series(0.0, index=df.index)
     left_neg = pd.Series(0.0, index=df.index)
@@ -484,7 +495,7 @@ def plot_births_decomposition(decomposition: pd.DataFrame, y0: int, y1: int) -> 
                       "the smallest fertility fall" if fert_by[least] == max(fert_by.values()) else
                       "a mix of both")
             title += (f" everywhere;\n{PLURAL[least]} lost fewest births, with {reason} "
-                      f"(women {women_by[least]:+.0f}, fertility {fert_by[least]:+.0f} points)")
+                      + _minus(f"(women {women_by[least]:+.0f}, fertility {fert_by[least]:+.0f} points)"))
     else:
         title = f"Why births changed, {y0}–{y1}"
     fig.suptitle(title, fontweight="bold", fontsize=12)
@@ -536,7 +547,8 @@ def plot_county_map(geojson: dict, values: pd.DataFrame, label: str, title: str,
             geometry = feature["geometry"]
             ring = np.array((geometry["coordinates"] if geometry["type"] == "Polygon"
                              else geometry["coordinates"][0])[0])
-            ax.annotate(text, ring.mean(axis=0), fontsize=7, color=INK, ha="center", va="center",
+            ax.annotate(text, ring.mean(axis=0), xytext=(6, 0), textcoords="offset points", fontsize=7, color=INK,
+                        ha="left", va="center",                 # right of the city, not over its neighbours
                         bbox={"boxstyle": "round,pad=0.15", "fc": "white", "ec": "none", "alpha": 0.7})
     ax.autoscale_view()
     ax.set_aspect(1.6)                      # degrees of longitude are shorter than latitude in Poland

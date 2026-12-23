@@ -180,3 +180,16 @@ def test_change_z_counts_the_noise_of_the_start_window_too():
     # with a perfectly known start (huge start window) it approaches the one-window Poisson z
     assert change_z(10**8, 10.0**8, 81, 100.0) == pytest.approx(-1.9, abs=1e-3)
     assert math.isnan(change_z(0, 0.0, 10, 5.0))
+
+
+def test_relative_jumps_flag_a_county_that_breaks_away_from_poland():
+    from src.logic import relative_jumps
+
+    years = list(range(2020, 2026))
+    national = pd.Series([100.0, 95, 90, 85, 78, 72], index=years)          # Poland falling
+    steady = pd.Series([1000.0, 950, 900, 850, 780, 720], index=years)      # moves with Poland
+    breaks = pd.Series([1000.0, 950, 900, 850, 1000, 990], index=years)     # +18% in 2024 while Poland −8%
+    small = pd.Series([100.0, 95, 90, 85, 95, 94], index=years)             # same shape, too few births
+    assert relative_jumps(steady, national) == []
+    assert relative_jumps(breaks, national) == [2024]
+    assert relative_jumps(small, national) == []

@@ -125,6 +125,19 @@ def change_z(births_start: float, expected_start: float, births_end: float, expe
     return (births_end - predicted) / math.sqrt(predicted + ratio ** 2 * births_start)
 
 
+def relative_jumps(births: pd.Series, national: pd.Series, z_threshold: float = 4.5) -> list[int]:
+    """Years in which a county's births broke away from Poland's trend beyond chance.
+
+    Expected births in year t = births in t−1 × Poland's change; both years' counts are Poisson,
+    so z = change_z(births t−1, Poland t−1, births t, Poland t). With ~379 counties × 23 years of
+    tests, |z| ≥ 4.5 (about a Bonferroni 5% level) keeps only real breaks, e.g. births +11% in a
+    year when Poland's fell 8%, that the plain 30% jump check misses.
+    """
+    years = [y for y in births.index if y - 1 in births.index and y in national.index and y - 1 in national.index]
+    return [int(y) for y in years
+            if abs(change_z(births[y - 1], national[y - 1], births[y], national[y])) >= z_threshold]
+
+
 def grade_data_quality(obs_clean: pd.DataFrame, county_id: str, key_vars: list[str],
                        mean_births: float | None = None) -> str:
     """Grade A/B/C by the share of (variable, year) values that are missing.

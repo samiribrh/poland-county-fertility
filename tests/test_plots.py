@@ -137,7 +137,7 @@ def test_save_all_writes_png(tmp_path, all_figures):
 def test_distribution_title_states_the_spread_change(metrics_named):
     fig = plots.plot_distribution(metrics_named, (2014, 2025))
     title = fig._suptitle.get_text().replace("\n", " ")
-    assert "drifted apart" in title and "CV" in title
+    assert "widened" in title and "CV" in title
     assert fig.axes[0].get_ylabel() == "Density"
     assert len(fig.axes) == 2 and fig.axes[1].lines                    # CV over time
 
@@ -160,7 +160,7 @@ def test_area_type_trends_title_states_metropolitan_share(areas):
 
 def test_area_type_trends_title_for_one_area(areas):
     fig = plots.plot_area_type_trends(areas[areas["area_type"] == "Periphery"])
-    assert "Metro" not in fig._suptitle.get_text().replace("\n", " ")
+    assert fig._suptitle is None and "Metro" not in fig.axes[0].get_title()
 
 
 def test_national_trend_title_states_change_since_peak(national):
