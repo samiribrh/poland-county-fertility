@@ -70,7 +70,7 @@ def _style() -> None:
     })
 
 
-def _r(value: float) -> str:
+def format_r(value: float) -> str:
     """Correlation as text, never '-0.00'."""
     return f"{0.0 if abs(value) < 0.005 else value:.2f}"
 
@@ -107,7 +107,7 @@ def plot_distribution(metrics: pd.DataFrame, years: tuple[int, int], col: str = 
     bins = np.histogram_bin_edges(both, bins=25 if n >= 100 else max(6, n // 3))   # same bins for both years
     for year, color in zip(years, (BLUE, ORANGE)):
         sns.histplot(df[df["year"] == year][col], ax=ax1, color=color, stat="density", kde=True, alpha=0.35,
-                     bins=bins, kde_kws={"cut": 3}, edgecolor="white", label=f"{year}  (CV {cv_by_year[year]:.2f})")
+                     bins=bins, kde_kws={"cut": 0}, edgecolor="white", label=f"{year}  (CV {cv_by_year[year]:.2f})")
     if col == "sfr":
         ax1.axvline(1.0, color=INK_2, linewidth=0.8)
     ax1.set(xlabel=LABELS.get(col, col), ylabel="Density")
@@ -228,7 +228,11 @@ def plot_area_type_trends(areas: pd.DataFrame, break_years: list[int] | None = N
         ax1.set(ylabel=f"Share {scope} (%)", xlabel="")
         _year_ticks(ax1, first, last)
         ax1.legend(frameon=False, fontsize=9, loc="upper center", bbox_to_anchor=(0.5, -0.08), ncol=3)
-    fig.suptitle(title, fontweight="bold")
+        fig.suptitle(title, fontweight="bold")
+    else:                                   # one panel: its own title carries the message, plus a legend
+        ax2.legend(frameon=False, fontsize=9, loc="upper center", bbox_to_anchor=(0.5, -0.08), ncol=4)
+        if len(present) == 1:
+            fig.suptitle(f"Fertility relative to Poland, {first}–{last} (compare from {since})", fontweight="bold")
     fig.tight_layout()
     return fig
 
@@ -262,9 +266,10 @@ def plot_national_trend(national: pd.DataFrame, break_years: list[int] | None = 
         if first <= year <= last:
             ax2.axvline(year, color=ORANGE, linestyle=":", linewidth=1.2)
             at_top = rates.get(year, low) < (low + high) / 2          # put the label away from the line
+            on_break = year in breaks                                    # a census line sits just left of it
             ax2.annotate(label, (year, high if at_top else low), fontsize=8, color=INK_2, rotation=90,
-                         ha="right", va="top" if at_top else "bottom", xytext=(-2, -3 if at_top else 3),
-                         textcoords="offset points")
+                         ha="left" if on_break else "right", va="top" if at_top else "bottom",
+                         xytext=(2 if on_break else -2, -3 if at_top else 3), textcoords="offset points")
     by_year = national.set_index("year")
     peak = int(rates.idxmax())
     if peak < last:
@@ -339,7 +344,7 @@ def plot_relationship(metrics_named: pd.DataFrame, year: int, x: str = "dwelling
     _style()
     df = metrics_named[metrics_named["year"] == year].dropna(subset=[x, y])
     fig, ax = plt.subplots(figsize=(8.5, 5.2))
-    within = {}
+    within, sizes = {}, {}
     for area in AREA_ORDER:
         part = df[df["area_type"] == area]
         if not part.empty:
@@ -347,12 +352,13 @@ def plot_relationship(metrics_named: pd.DataFrame, year: int, x: str = "dwelling
                        linewidth=0.6, label=area)
         if len(part) >= 10:            # rank correlation: two extreme counties cannot drive it
             within[area] = part[[x, y]].corr(method="spearman").iloc[0, 1]
+            sizes[area] = len(part)
     r = df[[x, y]].corr().iloc[0, 1] if len(df) >= 3 else float("nan")
     if len(df) >= 3:
         slope, intercept = np.polyfit(df[x], df[y], 1)
         xs = np.linspace(df[x].min(), df[x].max(), 50)
         ax.plot(xs, intercept + slope * xs, color=INK, linewidth=1.5, label="linear fit")
-        for index, offset in ((df[y].idxmax(), (-10, 8)), (df[y].idxmin(), (10, 4))):   # name the extremes
+        for index, offset in ((df[y].idxmax(), (-12, -10)), (df[y].idxmin(), (10, 4))):   # name the extremes
             row = df.loc[index]
             ax.annotate(row["name"].replace("City with powiat status ", "").replace("Powiat ", ""),
                         (row[x], row[y]), xytext=offset, textcoords="offset points", fontsize=8, color=INK_2,
@@ -364,11 +370,12 @@ def plot_relationship(metrics_named: pd.DataFrame, year: int, x: str = "dwelling
     if len(within) > 1:
         low, high = min(within, key=within.get), max(within, key=within.get)
         if within[low] <= -0.3 and within[high] >= 0.3:                # both clearly non-zero
-            inside = (f"; inside area types the sign differs ({PLURAL[high]} {_r(within[high])}, "
-                      f"{PLURAL[low]} {_r(within[low])})")
+            inside = (f"; inside area types the sign differs ({PLURAL[high]} +{format_r(within[high])}, "
+                      f"n = {sizes[high]}; {PLURAL[low]} {format_r(within[low])}, n = {sizes[low]})")
         else:
-            inside = f"; rank correlation within area types {_r(within[low])} to {_r(within[high])}"
-    ax.set_title(_wrap(f"{name} and fertility, {year}: r = {_r(r)} (n = {len(df)}){inside}", 95), fontsize=11)
+            signed = lambda v: ("+" if v >= 0.005 else "") + format_r(v)
+            inside = f"; rank correlation within area types {signed(within[low])} to {signed(within[high])}"
+    ax.set_title(_wrap(f"{name} and fertility, {year}: r = {format_r(r)} (n = {len(df)}){inside}", 95), fontsize=11)
     ax.legend(frameon=True, framealpha=0.9, fontsize=9, loc="best")
     return fig
 
@@ -470,12 +477,14 @@ def plot_births_decomposition(decomposition: pd.DataFrame, y0: int, y1: int) -> 
         if len(areas_only) > 1:
             pts = lambda col: areas_only[col] / 100 * areas_only["births_change_pct"]
             women, fertility = pts("share_women"), pts("share_fertility")
-            if women.max() - women.min() > fertility.max() - fertility.min():
-                title += (f";\nareas differ more in the number of women ({women.min():+.0f} to {women.max():+.0f} "
-                          f"points) than in fertility ({fertility.min():+.0f} to {fertility.max():+.0f})")
-            else:
-                title += (f";\nareas differ more in fertility ({fertility.min():+.0f} to {fertility.max():+.0f} "
-                          f"points) than in the number of women ({women.min():+.0f} to {women.max():+.0f})")
+            groups = areas_only["group"].to_numpy()
+            least = groups[areas_only["births_change_pct"].to_numpy().argmax()]
+            women_by = dict(zip(groups, women)); fert_by = dict(zip(groups, fertility))
+            reason = ("the most favourable change in women" if women_by[least] == max(women_by.values()) else
+                      "the smallest fertility fall" if fert_by[least] == max(fert_by.values()) else
+                      "a mix of both")
+            title += (f" everywhere;\n{PLURAL[least]} lost fewest births, with {reason} "
+                      f"(women {women_by[least]:+.0f}, fertility {fert_by[least]:+.0f} points)")
     else:
         title = f"Why births changed, {y0}–{y1}"
     fig.suptitle(title, fontweight="bold", fontsize=12)

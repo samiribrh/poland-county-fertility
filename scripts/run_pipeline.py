@@ -156,7 +156,9 @@ def main(refresh: bool = False) -> None:
 
         typology = classify_all(metrics)
         quality_input = obs_h.rename(columns={"value": "value_clean"})
-        mean_births = metrics.groupby("county_id")["births"].mean()
+        # size of the county now (2023–25), the same window and floor as the faster-decline rule
+        recent = metrics[metrics["year"] >= LAST_YEAR - 2]
+        mean_births = recent.groupby("county_id")["births"].mean()
         typology["quality_grade"] = [
             grade_data_quality(quality_input, cid, QUALITY_KEY_VARS, mean_births.get(cid))
             for cid in typology["county_id"]

@@ -151,13 +151,6 @@ def test_classify_all_age_standardised_uses_expected_births():
 
 
 
-def test_poisson_z_compares_observed_with_expected_births():
-    from src.logic import poisson_z
-
-    assert poisson_z(observed=80.0, expected=100.0) == pytest.approx(-2.0)
-    assert math.isnan(poisson_z(observed=5.0, expected=0.0))
-
-
 def test_small_county_fall_is_not_called_faster_decline():
     # a 10%+ relative fall in a county with 150 births a year is within its chance variation
     small = classify_county(45.0, MEDIAN, 110.0, WAGE_MEDIAN, -40.0, NATIONAL, births_per_year=150)
@@ -175,3 +168,15 @@ def test_classify_all_passes_births_per_year():
              for y in (2014, 2024)]
     out = classify_all(pd.DataFrame(rows), start=Window(2014, 2014), end=Window(2024, 2024)).set_index("county_id")
     assert out.loc["big", "type"] == "Faster decline" and out.loc["small", "type"] != "Faster decline"
+
+
+def test_change_z_counts_the_noise_of_the_start_window_too():
+    from src.logic import change_z
+
+    # unchanged relative fertility → z = 0
+    assert change_z(100, 100.0, 100, 100.0) == pytest.approx(0.0)
+    # 81 vs expected 100 from a start window of 100 births: var = 100 + (100/100)² × 100 = 200
+    assert change_z(100, 100.0, 81, 100.0) == pytest.approx(-19 / math.sqrt(200))
+    # with a perfectly known start (huge start window) it approaches the one-window Poisson z
+    assert change_z(10**8, 10.0**8, 81, 100.0) == pytest.approx(-1.9, abs=1e-3)
+    assert math.isnan(change_z(0, 0.0, 10, 5.0))

@@ -383,7 +383,7 @@ def test_decomposition_title_compares_areas(decomposition):
     two_areas = pd.concat([decomposition, decomposition.iloc[[1]].assign(group="Periphery", share_women=-15.0,
                                                                            births_change_pct=-35.0)])
     title = plots.plot_births_decomposition(two_areas, 2020, 2025)._suptitle.get_text().replace("\n", " ")
-    assert "number of women" in title
+    assert "lost fewest births" in title and "women" in title
 
 
 def test_map_draws_region_outlines(geojson):
@@ -429,8 +429,7 @@ def test_small_multiples_two_panels_stay_readable(voiv_by_year):
 def test_area_types_two_types_without_total_show_no_mirror_share_panel(areas):
     two = areas[areas["area_type"].isin(["Periphery", "Suburban ring"])]
     fig = plots.plot_area_type_trends(two, break_years=[2010])
-    assert len(fig.axes) == 1 and "fertility" in fig._suptitle.get_text().lower()
-    assert "→" in fig._suptitle.get_text()                        # a message, not just "by area type"
+    assert len(fig.axes) == 1 and "→" in fig.axes[0].get_title()   # the panel title carries the message
 
 
 def test_relationship_weak_groups_do_not_count_as_sign_difference(metrics_named):
@@ -442,3 +441,39 @@ def test_long_titles_are_wrapped(correlations):
     long = correlations.rename(index=lambda v: v + " with a very long descriptive label for testing")
     ax = plots.plot_associations(long, 2025).axes[0]
     assert all(len(line) <= 110 for line in ax.get_title().splitlines())
+
+
+def test_area_types_without_share_panel_have_a_legend_and_no_repeated_title(areas):
+    two = areas[areas["area_type"].isin(["Periphery", "Suburban ring"])]
+    fig = plots.plot_area_type_trends(two, break_years=[2010])
+    assert fig.axes[0].get_legend() is not None
+    assert fig._suptitle is None or fig._suptitle.get_text() != fig.axes[0].get_title()
+
+
+def test_relationship_within_values_carry_sign_and_n(metrics_named):
+    df = metrics_named.copy()
+    metro = df["area_type"] == "Metro core"
+    df.loc[metro, "sfr"] = 2 - df.loc[metro, "dwellings_per_1000"] / 10
+    df.loc[~metro, "sfr"] = df.loc[~metro, "dwellings_per_1000"] / 10
+    title = plots.plot_relationship(df, 2025).axes[0].get_title().replace("\n", " ")
+    assert "n = 10" in title and "+1.00" in title
+
+
+def test_event_label_moves_off_a_census_line(national):
+    fig = plots.plot_national_trend(national, break_years=[2020], events={2020: "COVID-19"})
+    label = next(t for t in fig.axes[1].texts if t.get_text() == "COVID-19")
+    assert label.get_ha() == "left"                       # right of its own line, away from the 2019.5 break
+
+
+def test_decomposition_title_leads_with_fertility_and_names_the_least_fall(decomposition):
+    two_areas = pd.concat([decomposition, decomposition.iloc[[1]].assign(group="Periphery", share_women=-15.0,
+                                                                           births_change_pct=-35.0)])
+    title = plots.plot_births_decomposition(two_areas, 2020, 2025)._suptitle.get_text().replace("\n", " ")
+    assert title.index("lower fertility") < title.index("suburban rings")
+
+
+def test_map_colourbar_shows_the_limits(geojson):
+    values = pd.DataFrame({"teryt": ["1201", "1202"], "value": [0.9, 1.2]})
+    fig = plots.plot_county_map(geojson, values, "SFR", "Map", center=1.0, limits=(0.7, 1.3))
+    ticks = fig.axes[1].get_xticks()
+    assert min(abs(t - 1.3) for t in ticks) < 1e-9 and min(abs(t - 0.7) for t in ticks) < 1e-9

@@ -111,14 +111,18 @@ def classify_all(metrics: pd.DataFrame, start: Window = Window(2020, 2022),
     return pd.DataFrame(rows, columns=["county_id", "period", "type"])
 
 
-def poisson_z(observed: float, expected: float) -> float:
-    """How unusual is a births count? z = (observed − expected) / √expected (Poisson approximation).
+def change_z(births_start: float, expected_start: float, births_end: float, expected_end: float) -> float:
+    """How unusual is a county's change in relative fertility between two windows?
 
-    |z| > 1.96 is rarer than 5% if births varied only by chance; NaN when nothing is expected.
+    Expected end births if relative fertility stayed the same: Ê = expected_end × births_start / expected_start.
+    Both windows' births are random (Poisson), so Var(births_end − Ê) = Ê + (expected_end / expected_start)² ×
+    births_start; treating the start window as exact would overstate how unusual changes are.
     """
-    if expected is None or expected <= 0 or math.isnan(expected):
+    if not expected_start or expected_start <= 0 or math.isnan(expected_start) or births_start <= 0:
         return math.nan
-    return (observed - expected) / math.sqrt(expected)
+    ratio = expected_end / expected_start
+    predicted = ratio * births_start
+    return (births_end - predicted) / math.sqrt(predicted + ratio ** 2 * births_start)
 
 
 def grade_data_quality(obs_clean: pd.DataFrame, county_id: str, key_vars: list[str],
