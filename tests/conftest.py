@@ -74,7 +74,7 @@ def fixture_tables() -> dict[str, pd.DataFrame]:
     groups = ["women_15_19", "women_20_24", "women_25_29", "women_30_34", "women_35_39", "women_40_44", "women_45_49"]
     rates = [0.01, 0.04, 0.09, 0.08, 0.03, 0.006, 0.0004]
     national_asfr = pd.DataFrame([{"year": y, "age_group": g, "asfr": r} for y in (2014, 2024)
-                                  for g, r in zip(groups, rates)])
+                                  for g, r in zip(groups, rates, strict=True)])
     county_women_age = pd.DataFrame([{"county_id": cid, "year": y, "age_group": g, "women": women24[key] / 7}
                                      for key, cid in C.items() for y in (2014, 2024) for g in groups])
     return {

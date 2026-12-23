@@ -11,7 +11,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from src.standardise import AGE_GROUPS, standardised_rates
+from src.standardise import standardised_rates
 
 WOMEN_GROUPS = ["women_15_19", "women_20_24", "women_25_29", "women_30_34",
                 "women_35_39", "women_40_44", "women_45_49"]

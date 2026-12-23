@@ -65,6 +65,7 @@ python scripts/run_pipeline.py            # API → clean → harmonise → metr
 jupyter nbconvert --to notebook --execute --inplace notebooks/eda.ipynb   # or open it in Jupyter / VS Code
 streamlit run app.py                      # http://localhost:8501
 pytest -q                                 # tests, no network needed
+ruff check .                              # optional code check (pip install ruff); settings in pyproject.toml
 ```
 
 Windows (PowerShell or cmd):
@@ -80,7 +81,8 @@ pytest -q
 ```
 
 - **API key:** BDL also answers without a key, but with a lower request limit. A free key (https://api.stat.gov.pl/Home/BdlApi) avoids hitting the limit on the first full download. Every response is cached in `data/raw/`, so a rerun makes no new requests.
-- **Without running the pipeline:** `streamlit run app.py` and the notebook work on their own. If `data/project.db` is missing, they download the published database from the GitHub repository (and the county borders file).
+- **Without running the pipeline:** `streamlit run app.py` and the notebook work on their own: if `data/project.db` is missing, they download the published database (14.6 MB) from this project's GitHub repository and the county borders from jusuff/PolandGeoJson, so they need an internet connection on the first run.
+- **If the BDL API refuses requests** (HTTP 429, too many requests): wait a minute and rerun, or add a free API key to `.env`; downloads already made are cached in `data/raw/` and not repeated.
 
 **Recommended order for reading the code**, following the data:
 1. `src/config.py`: every decision (years, variable IDs, flag policy, thresholds)
@@ -121,6 +123,7 @@ pytest -q
 | `notebooks/eda.ipynb` | EDA narrative, §1–§15: raw → clean, data quality, harmonisation, measuring fertility (GFR vs age-standardised), distribution, where (voivodeships, counties, map, city vs land), metropolitan concentration, births decomposition, trends, what goes with fertility (partial correlations, test on change), unusual declines and census rebasing, consistency check, anomalies, findings, limitations |
 | `tests/` | pytest suite (no network): flags, API client, harmonisation, standardisation, metrics, areas, rules, SQL, plots, app, zip |
 | `requirements.txt` | Python packages (pandas, numpy, matplotlib, seaborn, streamlit, plotly, requests, …) |
+| `pyproject.toml` | Project metadata and settings for the tests (pytest) and the code check (ruff) |
 | `.env.example` | Template for the optional BDL API key (`BDL_API_KEY=`) |
 
 ## 5. Requirement → code map
@@ -188,36 +191,23 @@ The stitched nursery series is stored under its current id (1649860).
 
 ## 8. Key findings
 
-1. **Fertility fell everywhere.** Age-adjusted, it fell in **all 379 counties** between 2020–22 and 2023–25 (by 2% to 35%, median 17%). Most of that is the national fall (Poland's TFR −16% between the two windows, about the median county); "holding up" can only mean *falling least*.
-2. **Births fell 41% in eight years** (402k in 2017 → 238k in 2025); the official TFR fell from 1.45 to 1.07 children per woman. Of the fall 2017–2025:
-   - 13% comes from fewer women aged 15–49
-   - 32% from their older age structure (the 1980s generation leaving its 30s)
-   - 54% from lower fertility at each age
+1. **Fertility fell everywhere.** Age-adjusted, it fell in all 379 counties between 2020–22 and 2023–25 (median −17%, close to Poland's −16%). "Holding up" can only mean falling least.
+2. **Births fell 41% since 2017** (402k → 238k; official TFR 1.45 → 1.07). About half of the fall is fewer and older women (46%), half lower fertility at each age (54%).
+3. **Where fertility is high and low.** Highest in Mazowieckie (1.10 relative to Poland), Małopolskie and Podlaskie; lowest in Warmińsko-Mazurskie (0.91), Zachodniopomorskie and Świętokrzyskie. The rural east and north lost the lead they had in 2002 (Warmińsko-Mazurskie 1.12 → 0.91).
+4. **The suburbs hold up best.** Metro cores and their suburban rings went from 29.5% to 41.1% of Poland's births (2002 → 2025). The rings have the highest fertility of any area type (1.12) and are the only type gaining women aged 15–49; the big cities themselves are below Poland (0.95).
+5. **Counties are moving apart.** The spread between counties grew since 2020 (coefficient of variation 0.106 → 0.146), and low-fertility counties fell further. After correcting for testing 379 counties, only one county's change stands out (Rzeszów).
+6. **What goes with fertility** (2025, after controlling for urbanisation and age structure): higher with new housing (r = +0.44) and in-migration, lower with unemployment (r = −0.45). No association with wages, and none with **childcare**: nursery places −0.10 raw, +0.05 after controls (nursery supply follows demand, so this says nothing about their effect). The associations are weaker among large counties and partly inflated by registration drift; in 2021, right after the census, they are +0.34 and −0.39.
+7. **Measurement matters.** Without age adjustment the crude rate ranks regions wrongly: its rank agreement with the official TFR falls to 0.75, against at least 0.96 for the age-adjusted measure.
 
-   This period crosses the 2020 census, but nationally the rebasing changed women aged 15–49 by only −0.6%. Birth rates fell at every age from 15 to 44. A rough tempo adjustment (Bongaarts–Feeney) gives 1.67 (2017) → 1.38 (2025), −17% against −27% observed: read as an upper bound (all birth orders together, and the collapse of rates at 15–24 counts as timing), the fall is mostly fewer births, with some postponement.
-3. **Where fertility is high and low.** Relative to Poland (age-standardised, 2025), highest in Mazowieckie (1.10), Małopolskie (1.07) and Podlaskie (1.05); lowest in Warmińsko-Mazurskie (0.91), Zachodniopomorskie (0.91) and Świętokrzyskie (0.92). On the map: high east of Warsaw towards Siedlce, around Poznań, in southern Małopolska and Kashubia (Powiat kartuski: 1.49, the highest in Poland); low along the western border and in the Sudetes, the north and the far south-east. The rural east and north lost the lead they had in 2002 (2002 → 2020 → 2025: Warmińsko-Mazurskie 1.12 → 0.97 → 0.91, Podkarpackie 1.10 → 1.00 → 0.98; most of it before 2020: since then, on pooled windows, no voivodeship moved by more than 0.03; Warmińsko-Mazurskie's pooled fall comes mostly from a one-year spike in 2020, and its yearly values have been flat since 2021; Podlaskie is the exception, back at 1.05), and the land counties' advantage over city counties shrank from 42% (2002) to 9% (2020) on census-anchored years.
-4. **The suburbs hold up best.** Metro cores and suburban rings had 29.5% of Poland's births in 2002 and 41.1% in 2025. Since 2020 (one census base) births fell 27% in the rings and 30% in the metro cores, against 35–37% elsewhere. The rings now have the highest fertility of any area type (1.12) and are the only type that gained women aged 15–49; about half of their advantage over the periphery comes from more women, half from fertility falling less. The metro cores *lost* women; they keep their births mainly because their measured fertility fell less (0.93 → 0.95), but that gain is smaller than the registration drift the cities showed before 2020, so the rings' gain is the more robust one.
-5. **The spread between counties widened.** On one census base the spread grew from CV 0.106 (2020) to 0.146 (2025), and counties with lower fertility fell further (r = +0.25); chance in small birth counts explains only about 12% of the variance. The typical county fell below Poland: the median county SFR went from 0.996 to 0.965, and 59% of counties are now below Poland's level; fewer, larger counties are above it (185 → 157, holding 48% → 45% of births), mostly peripheral ones and 27 of the 41 suburban rings; 16 of the 20 metro cores are measured below Poland, a level biased down by counting births at registered residence against census-based women. Part of this may be registration drift, which only the next census can correct: the drift years 2014 → 2019 showed a similar shift (share below Poland 50% → 64%) that the 2020 census reversed. Among counties with 300+ births a year, three lost more than 10% relative to Poland: Powiat bielski and Powiat bieruńsko-lędziński in Upper Silesia and Powiat ostródzki in Warmia (Bielski 1.12 → 1.01, pooled); the list is provisional, since it changes if the start window leaves out the 2020 rebasing spike. Without that size floor the 10% rule picks up mostly small counties (13 of 16). Counting the chance variation of both periods, county changes vary about 2.5 times more than Poisson chance; allowing for that real spread (quasi-Poisson), about 60% of the variance in county changes is real, so counties genuinely differ in how fast fertility falls, but apart from the one case below no single county stands out from that spread. After correcting for 379 tests (Benjamini–Hochberg), only one county stands out: Rzeszów, whose births shifted up from 2024 while its women stayed flat (possibly births to Ukrainian residents not in the registered population). The other large changes (Wielicki up; Bielski, Ostródzki, Poznań down) are within what chance gives across so many counties.
-6. **What goes with fertility** (2025, after controlling for urbanisation and the share of women aged 25–34):
-   - Fertility is **lower where unemployment is higher** (r ≈ −0.45).
-   - It is **higher where more housing is built** (+0.44), also within the suburban rings, other cities and the periphery (rank correlation 0.42–0.59; in the 20 metro cores it rests on two outliers) and in its change over 2020–25 (+0.27; +0.18 once area type and the starting level are controlled, while migration and unemployment then vanish), although registration drift would produce that change pattern too. In-migration moves with housing (r = 0.71) and adds nothing once housing is controlled for.
-   - The wage level shows no association: pooled fertility is flat across the five wage fifths (1.02, 0.99, 1.03, 0.97, 0.99).
-   - The unemployment association is not only registration drift (emigrants kept on registers lower measured fertility in high-unemployment areas): it holds in the census year 2021 (−0.39).
-   - Weighted by births, both are weak or absent among the large counties in most years (2020–24: housing −0.03 to +0.19, unemployment −0.03 to −0.10; 2025: +0.28 and −0.19), so they describe small and medium counties, and 2025 is the strongest year. These correlations grow between censuses and drop at each rebasing (housing 0.50 in 2019 → 0.19 in 2020 → 0.43 in 2025), the signature of registration drift; the cleanest years, 2020–21, right after the census, still show housing +0.21 to +0.34 and unemployment −0.33 to −0.39 after controls. Before 2020 the births-weighted correlations were even stronger (housing 0.61 in 2019) and collapsed at the rebasing (−0.03), a sign that the large-county association was drift concentrated in the big cities.
-7. **Measurement matters.** Without age standardisation, the 2020 census break and the ageing of the 1980s generation distort both the level and the geography of fertility. The crude GFR's rank agreement with the official TFR drops to 0.75.
+The notebook (§5–§14) gives the evidence, robustness checks and caveats for each finding.
 
 ## 9. Limitations
 
-- **Ecological data:** county-level associations do not describe individual behaviour.
-- **Confounding and reverse causality:** urbanisation, age structure, migration and housing are intertwined. Nothing here is causal, and the policy dates on the trend charts (500+ 2016/2019, COVID-19, 800+ 2024) are timing markers only.
-- **Census rebasing** (2010, 2020) changes denominators by −9.1% to +13.5% in single counties; changes are compared within one census base where it matters.
-- **Numerator vs denominator:** births count at the mother's registered residence, while census-based population counts actual residents; in census-anchored years this biases big-city fertility down (unregistered residents in the denominator, their births counted elsewhere).
-- **Registration:** births count at the mother's registered residence, and between censuses the registered population drifts from reality (emigrants stay registered, newcomers register late). This may inflate the 2020–25 divergence and the suburban gains; its direction in single fast-growing counties is uncertain.
-- **Tempo vs quantum:** period rates mix fewer births with later births; the tempo adjustment used here is rough (all birth orders together, 5-year age groups).
-- **Equal weights and spatial dependence:** each county counts once in the correlations (weighted by births they are weaker), and neighbouring counties are not independent, so correlations around 0.1–0.2 should not be over-read.
-- **Overdispersion:** county changes vary about 2.5 times more than Poisson chance in both periods' births; tests of single counties allow for this.
-- **Border changes:** whole-county splits (Wałbrzych) are harmonised. **Municipality transfers** are flagged, not harmonised: Zielona Góra 2015 (detected: women 15–49 jump >10%), Powiat krasnostawski 2006, while smaller ones (such as Opole 2017 or Rzeszów's repeated annexations) stay below the 10% detection threshold and are neither flagged nor harmonised.
-- **Indirect standardisation** applies national age-specific rates to every county; differences in the timing of births within age groups are not captured.
-- **Series breaks:** nursery data is stitched from two GUS series (definition change 2022); unemployment exists from 2011, urbanisation from 2010.
-- **Ring definition:** suburban rings are land counties *bordering* a metro core; booming outer suburbs one step further out (e.g. Powiat grodziski near Warsaw) count as periphery, so the ring-vs-periphery contrast is a lower bound.
-- **Small numbers:** 112 counties had fewer than 300 births in 2025; their single-year values are noisy (flagged: Powiat wschowski 2004, Powiat leski 2024).
+- **Associations, not causes:** county-level (ecological) data, with urbanisation, age structure, migration and housing intertwined. Policy dates on the charts (500+, COVID-19, 800+) are timing markers only.
+- **Census rebasing:** in 2020 population was re-based on the 2021 census (−9.1% to +13.5% in single counties), so changes are compared from 2020 on.
+- **Registration:** births count at the mother's registered residence, and between censuses the registered population drifts from reality (emigrants stay registered, newcomers register late). This distorts big cities, growing counties and emigration areas.
+- **Small counties:** 112 counties had fewer than 300 births in 2025; their single-year values are noisy, so rankings and the *faster decline* rule use counties with 300+ births a year.
+- **Tempo vs quantum:** period rates mix fewer births with later births; the tempo adjustment in the notebook is a rough upper bound.
+- **Standardisation:** national age-specific rates are applied to every county (indirect standardisation).
+- **Border changes:** Wałbrzych is harmonised; smaller municipality transfers are only flagged.
+- **Ring definition:** suburban rings are land counties *bordering* a metro core, so outer suburbs one step further out count as periphery.

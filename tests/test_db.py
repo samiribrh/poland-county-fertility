@@ -211,7 +211,7 @@ def test_change_ranked_pools_three_year_windows(fixture_db):
     conn.commit()
     names = dict(conn.execute("SELECT name, county_id FROM counties"))
     df = run_query(connect(fixture_db), "change_ranked", {"y0": 2014, "y1": 2024})
-    for name, sfr_end in zip(df["county_name"], df["sfr_end"]):
+    for name, sfr_end in zip(df["county_name"], df["sfr_end"], strict=True):
         assert sfr_end == pytest.approx(2 * single[names[name]], abs=1e-3)
 
 

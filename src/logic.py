@@ -34,6 +34,10 @@ class Window:
         return str(self.first) if self.first == self.last else f"{self.first}–{str(self.last)[-2:]}"
 
 
+# default comparison: both windows after the 2020 census rebasing (one population base)
+START_WINDOW = Window(2020, 2022)
+END_WINDOW = Window(2023, 2025)
+
 # denominator column and multiplier for each pooled rate
 RATES = {"gfr": ("women_15_49", 1000.0), "sfr": ("expected_births", 1.0)}
 
@@ -86,8 +90,8 @@ def national_pooled_rate(metrics: pd.DataFrame, window: Window, rate: str = "sfr
     return float(data["births"].sum() / data[denominator].sum() * scale)
 
 
-def classify_all(metrics: pd.DataFrame, start: Window = Window(2020, 2022),
-                 end: Window = Window(2023, 2025), rate: str = "sfr") -> pd.DataFrame:
+def classify_all(metrics: pd.DataFrame, start: Window = START_WINDOW, end: Window = END_WINDOW,
+                 rate: str = "sfr") -> pd.DataFrame:
     """Classify every county by comparing two pooled windows.
 
     Defaults: the age-standardised fertility ratio (SFR), 2020–22 vs 2023–25. Both
@@ -147,7 +151,8 @@ def grade_data_quality(obs_clean: pd.DataFrame, county_id: str, key_vars: list[s
     gets at most "B": its rates are noisy from year to year.
     """
     rows = obs_clean[obs_clean["county_id"] == county_id]
-    present = {(v, y) for v, y, x in zip(rows["variable"], rows["year"], rows["value_clean"]) if pd.notna(x)}
+    present = {(v, y) for v, y, x in zip(rows["variable"], rows["year"], rows["value_clean"], strict=True)
+               if pd.notna(x)}
     expected = 0
     missing = 0
     for variable in key_vars:

@@ -4,7 +4,11 @@ import pandas as pd
 import pytest
 
 from src.harmonise import (
-    build_unit_tables, county_type, detect_splits, harmonise, teryt_from_unit_id,
+    build_unit_tables,
+    county_type,
+    detect_splits,
+    harmonise,
+    teryt_from_unit_id,
 )
 
 LAND = "030210321000"   # Powiat wałbrzyski

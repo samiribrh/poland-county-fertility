@@ -9,12 +9,17 @@ from __future__ import annotations
 
 import json
 from collections import Counter
+from itertools import pairwise
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pandas as pd
 import requests
 
 from src.harmonise import teryt_from_unit_id
+
+if TYPE_CHECKING:                                  # only for the return type; plotly is imported lazily
+    import plotly.graph_objects as go
 
 KEY_PROPERTY = "terc"
 
@@ -58,7 +63,7 @@ def region_outlines(geojson: dict, digits: int = 2) -> list[tuple[tuple[float, f
         for polygon in polygons:
             for raw_ring in polygon:                   # outer ring and holes (a city inside its land county)
                 ring = [tuple(round(c, 6) for c in point[:2]) for point in raw_ring]
-                for a, b in zip(ring, ring[1:]):
+                for a, b in pairwise(ring):
                     if a != b:
                         counter[tuple(sorted((a, b)))] += 1
     outline = {edge for counter in edges_by_region.values() for edge, n in counter.items() if n == 1}
@@ -68,7 +73,7 @@ def region_outlines(geojson: dict, digits: int = 2) -> list[tuple[tuple[float, f
 def choropleth_figure(geojson: dict, values: pd.DataFrame, label: str,
                       value_range: tuple[float, float] | None = None, given_names: dict[str, str] | None = None,
                       diverging: bool = False, value_format: str = ".1f", centre: float = 0.0,
-                      outlines: bool = False) -> "go.Figure | None":
+                      outlines: bool = False) -> go.Figure | None:
     """Two-layer county map: every polygon grey underneath, counties with a value coloured on top.
 
     ``value_range`` fixes the colour scale (e.g. all counties of that year) so colours stay

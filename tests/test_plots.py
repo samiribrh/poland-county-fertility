@@ -54,7 +54,8 @@ def areas():
     rows = []
     for k, area in enumerate(AREAS):
         for y in range(2002, 2026):
-            rows.append({"area_type": area, "year": y, "births": [50, 30, 40, 200][k] * 1000 * (1 + 0.01 * k * (y - 2002)),
+            births = [50, 30, 40, 200][k] * 1000 * (1 + 0.01 * k * (y - 2002))
+            rows.append({"area_type": area, "year": y, "births": births,
                          "sfr": [0.9, 1.1, 0.95, 1.0][k] + (0.002 * (y - 2002) if area == "Suburban ring" else 0)})
     return pd.DataFrame(rows)
 
@@ -173,7 +174,7 @@ def test_national_trend_marks_breaks_and_events(national):
                                     events={2016: "500+", 2020: "COVID-19"})
     texts = [t.get_text() for ax in fig.axes for t in ax.texts]
     assert "500+" in texts and "COVID-19" in texts
-    assert len([l for l in fig.axes[1].lines if l.get_linestyle() == "--"]) == 2
+    assert len([line for line in fig.axes[1].lines if line.get_linestyle() == "--"]) == 2
 
 
 def test_trend_uses_integer_year_ticks(national):
@@ -183,7 +184,8 @@ def test_trend_uses_integer_year_ticks(national):
 
 def test_small_multiples_title_names_movers(voiv_by_year):
     trending = voiv_by_year.assign(sfr=voiv_by_year["sfr"] + (voiv_by_year["year"] - 2002) * 0.004
-                                   * voiv_by_year["voivodeship"].map({"Małopolskie": -1, "Mazowieckie": 1, "Śląskie": 0}))
+                                   * voiv_by_year["voivodeship"].map(
+                                       {"Małopolskie": -1, "Mazowieckie": 1, "Śląskie": 0}))
     title = plots.plot_voiv_small_multiples(trending)._suptitle.get_text().replace("\n", " ")
     assert "largest fall Małopolskie" in title and "largest rise Mazowieckie" in title
 
@@ -335,7 +337,7 @@ def test_area_type_titles_use_plural_and_break_year(areas):
 
 def test_break_lines_sit_between_years(national):
     fig = plots.plot_national_trend(national, break_years=[2020])
-    dashed = [l for l in fig.axes[1].lines if l.get_linestyle() == "--"]
+    dashed = [line for line in fig.axes[1].lines if line.get_linestyle() == "--"]
     assert dashed[0].get_xdata()[0] == 2019.5
 
 
@@ -365,7 +367,8 @@ def test_small_multiples_never_calls_a_fall_a_rise(voiv_by_year):
 
 def test_small_multiples_quote_the_census_base_step(voiv_by_year):
     trending = voiv_by_year.assign(sfr=voiv_by_year["sfr"] + (voiv_by_year["year"] - 2002) * 0.004
-                                   * voiv_by_year["voivodeship"].map({"Małopolskie": -1, "Mazowieckie": 1, "Śląskie": 0}))
+                                   * voiv_by_year["voivodeship"].map(
+                                       {"Małopolskie": -1, "Mazowieckie": 1, "Śląskie": 0}))
     title = plots.plot_voiv_small_multiples(trending)._suptitle.get_text().replace("\n", " ")
     assert title.count("→") >= 4                    # 2002 → 2020 → 2025 for the two movers
 

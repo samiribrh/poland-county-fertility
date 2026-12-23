@@ -6,7 +6,11 @@ import pandas as pd
 import pytest
 
 from src.standardise import (
-    age_group, decompose_births, expected_births, national_asfr, standardised_rates,
+    age_group,
+    decompose_births,
+    expected_births,
+    national_asfr,
+    standardised_rates,
 )
 
 GROUPS = ["women_15_19", "women_20_24", "women_25_29", "women_30_34",

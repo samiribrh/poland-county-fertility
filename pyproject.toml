@@ -1,0 +1,15 @@
+[project]
+name = "poland-county-fertility"
+version = "1.0.0"
+description = "Fertility across Poland's 379 counties, 2002–2025: GUS BDL data, SQLite, EDA and a Streamlit dashboard"
+requires-python = ">=3.12"
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B", "UP", "SIM", "I"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

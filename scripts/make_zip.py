@@ -18,7 +18,7 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-ALLOWED_EXT: set[str] = {".py", ".ipynb", ".sql", ".md", ".txt", ".example"}
+ALLOWED_EXT: set[str] = {".py", ".ipynb", ".sql", ".md", ".txt", ".toml", ".example"}
 EXCLUDED_DIRS: set[str] = {"data", "figures", "docs", "__pycache__"}  # plus every hidden folder (.git, .venv, ...)
 
 

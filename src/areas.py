@@ -53,7 +53,7 @@ def adjacency(geojson: dict, decimals: int = 4) -> dict[str, set[str]]:
 def area_types(counties: pd.DataFrame, neighbours: dict[str, set[str]], metro_cores: set[str]) -> pd.Series:
     """Area type for each row of ``counties`` (columns teryt, county_type)."""
     labels = []
-    for teryt, county_type in zip(counties["teryt"], counties["county_type"]):
+    for teryt, county_type in zip(counties["teryt"], counties["county_type"], strict=True):
         if teryt in metro_cores:
             labels.append("Metro core")
         elif county_type == "city":

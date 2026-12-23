@@ -68,7 +68,7 @@ def apply_flag_policy(flag: int, value: float) -> tuple[float, str]:
 def clean_observations(df: pd.DataFrame) -> pd.DataFrame:
     """Add ``value_clean``, ``reason``, ``is_preliminary`` and ``method_break`` columns."""
     out = df.copy()
-    results = [apply_flag_policy(f, v) for f, v in zip(out["flag"], out["value"])]
+    results = [apply_flag_policy(f, v) for f, v in zip(out["flag"], out["value"], strict=True)]
     out["value_clean"] = [r[0] for r in results]
     out["reason"] = [r[1] for r in results]
     out["is_preliminary"] = out["reason"] == "preliminary"

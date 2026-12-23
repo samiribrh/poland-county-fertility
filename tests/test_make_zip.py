@@ -76,5 +76,5 @@ def test_real_project_zip_contains_every_source_file(tmp_path):
                                                                "scripts/*.py", "notebooks/*.ipynb")
                 for p in ROOT.glob(pattern)}
     assert expected <= names
-    assert {"app.py", "README.md", "requirements.txt"} <= names
+    assert {"app.py", "README.md", "requirements.txt", "pyproject.toml"} <= names
     assert not any(n.startswith(("data/", "figures/")) or n.endswith((".db", ".png", ".json")) for n in names)

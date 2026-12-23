@@ -112,7 +112,7 @@ def plot_distribution(metrics: pd.DataFrame, years: tuple[int, int], col: str = 
     both = df[df["year"].isin(years)][col]
     n = df[df["year"] == years[0]]["county_id"].nunique() if "county_id" in df else len(both) // 2
     bins = np.histogram_bin_edges(both, bins=25 if n >= 100 else max(6, n // 3))   # same bins for both years
-    for year, color in zip(years, (BLUE, ORANGE)):
+    for year, color in zip(years, (BLUE, ORANGE), strict=True):
         sns.histplot(df[df["year"] == year][col], ax=ax1, color=color, stat="density", kde=True, alpha=0.35,
                      bins=bins, kde_kws={"cut": 0}, edgecolor="white", label=f"{year}  (CV {cv_by_year[year]:.2f})")
     if col == "sfr":
@@ -302,7 +302,7 @@ def plot_voiv_small_multiples(voiv_by_year: pd.DataFrame, break_year: int | None
     aspect = 1.4 if columns >= 4 else 1.4 * 4 / (columns + 1)          # few panels: wider, still readable
     grid = sns.FacetGrid(df, col="voivodeship", col_order=order, col_wrap=columns, height=2.2,
                          aspect=aspect, sharey=True)
-    for ax, name in zip(grid.axes.flat, order):
+    for ax, name in zip(grid.axes.flat, order, strict=True):
         part = df[df["voivodeship"] == name]
         ax.plot([first, last], [1.0, 1.0], color=NEUTRAL, linewidth=1)
         for year in sorted({2010, break_year} - {None}):          # both census rebasings, as in figs 1 and 4
@@ -331,7 +331,8 @@ def plot_voiv_small_multiples(voiv_by_year: pd.DataFrame, break_year: int | None
             low, high = change.index[0], change.index[-1]
             low_word = "largest fall" if change[low] < 0 else "smallest rise"
             high_word = "largest rise" if change[high] > 0 else "smallest fall"
-            title = (f"Relative to Poland {first}{f'→{base}' if with_base else ''}→{last}: {low_word} {low} ({path(low)}), "
+            span = f"{first}→{base}→{last}" if with_base else f"{first}→{last}"
+            title = (f"Relative to Poland {span}: {low_word} {low} ({path(low)}), "
                      f"{high_word} {high} ({path(high)})")
             if with_base:
                 # since the rebasing: pooled first and last three years (a single year such as 2020 is noisy)
@@ -401,7 +402,7 @@ def plot_associations(table: pd.DataFrame, year: int, n: int = 379, strong: floa
     df = table.sort_values("controlled")
     fig, ax = plt.subplots(figsize=(8.5, 0.55 * len(df) + 1.8))
     positions = np.arange(len(df))
-    for i, (low, high) in enumerate(zip(df["raw"], df["controlled"])):
+    for i, (low, high) in enumerate(zip(df["raw"], df["controlled"], strict=True)):
         ax.plot([low, high], [i, i], color=GRID, linewidth=3, zorder=1)
     ax.scatter(df["raw"], positions, color=NEUTRAL, s=70, zorder=2, label="raw")
     ax.scatter(df["controlled"], positions, color=BLUE, s=40, zorder=3, label="controlled")
@@ -409,7 +410,8 @@ def plot_associations(table: pd.DataFrame, year: int, n: int = 379, strong: floa
     band = 1.96 / np.sqrt(n)
     ax.axvspan(-band, band, color=GRID, alpha=0.5, zorder=0)
     ax.set_yticks(positions, df.index)
-    ax.set(xlabel=f"Correlation with SFR (grey band |r| < {band:.2f}: not distinguishable from 0 with n = {n}; wider in reality, as neighbouring counties are alike)",
+    ax.set(xlabel=f"Correlation with SFR (grey band |r| < {band:.2f}: not distinguishable from 0 with n = {n};\n"
+                  "wider in reality, as neighbouring counties are alike)",
            xlim=(-0.8, 0.8))
     short = {v: v.split(" (")[0].split(" per ")[0].split(" /")[0].split(" %")[0] for v in df.index}
     plus = [short[v] for v, r in df["controlled"].sort_values(ascending=False).items() if r >= strong]
@@ -466,7 +468,7 @@ def plot_births_decomposition(decomposition: pd.DataFrame, y0: int, y1: int) -> 
     order = ["Poland", "Selected counties"] + AREA_ORDER
     df = decomposition.assign(rank=decomposition["group"].map(lambda g: order.index(g) if g in order else 99))
     df = df.sort_values("rank").iloc[::-1].reset_index(drop=True)
-    labels = [_minus(f"{g}  ({c:+.0f}% births)") for g, c in zip(df["group"], df["births_change_pct"])]
+    labels = [_minus(f"{g}  ({c:+.0f}% births)") for g, c in zip(df["group"], df["births_change_pct"], strict=True)]
     fig, ax = plt.subplots(figsize=(9, 0.6 * len(df) + 2.4))
     left_pos = pd.Series(0.0, index=df.index)
     left_neg = pd.Series(0.0, index=df.index)
@@ -485,11 +487,14 @@ def plot_births_decomposition(decomposition: pd.DataFrame, y0: int, y1: int) -> 
         title = f"Births {y0}–{y1}: lower fertility explains {span} of the fall"
         areas_only = df[df["group"].isin(AREA_ORDER)]
         if len(areas_only) > 1:
-            pts = lambda col: areas_only[col] / 100 * areas_only["births_change_pct"]
-            women, fertility = pts("share_women"), pts("share_fertility")
+            def points(col: str) -> pd.Series:                     # share of the change → percentage points
+                return areas_only[col] / 100 * areas_only["births_change_pct"]
+
+            women, fertility = points("share_women"), points("share_fertility")
             groups = areas_only["group"].to_numpy()
             least = groups[areas_only["births_change_pct"].to_numpy().argmax()]
-            women_by = dict(zip(groups, women)); fert_by = dict(zip(groups, fertility))
+            women_by = dict(zip(groups, women, strict=True))
+            fert_by = dict(zip(groups, fertility, strict=True))
             reason = ("the most favourable change in women" if women_by[least] == max(women_by.values()) else
                       "the smallest fertility fall" if fert_by[least] == max(fert_by.values()) else
                       "a mix of both")
@@ -513,7 +518,7 @@ def plot_county_map(geojson: dict, values: pd.DataFrame, label: str, title: str,
     ``limits`` clips the scale so a few extreme counties do not wash out the rest.
     """
     _style()
-    lookup = dict(zip(values["teryt"], values["value"]))
+    lookup = dict(zip(values["teryt"], values["value"], strict=True))
     patches, colours = [], []
     for feature in geojson["features"]:
         geometry = feature["geometry"]

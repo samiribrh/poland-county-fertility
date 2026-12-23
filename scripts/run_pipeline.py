@@ -31,11 +31,32 @@ from src import config, plots
 from src.areas import adjacency, area_types, rebasing_effect
 from src.bdl_client import BDLClient
 from src.config import (
-    CENSUS_REBASING_YEARS, DB_PATH, FIG_DIR, FLAG_POLICY, GEOJSON_CACHE, GEOJSON_URL, LAST_YEAR, METRO_CORES,
-    POLICY_EVENTS, PROCESSED_DIR, RAW_DIR, ROOT, STITCHED_VARIABLES, TYPOLOGY, VARIABLES, WOMEN_AGE_VARIABLES,
+    CENSUS_REBASING_YEARS,
+    DB_PATH,
+    FIG_DIR,
+    FLAG_POLICY,
+    GEOJSON_CACHE,
+    GEOJSON_URL,
+    LAST_YEAR,
+    METRO_CORES,
+    POLICY_EVENTS,
+    PROCESSED_DIR,
+    RAW_DIR,
+    ROOT,
+    STITCHED_VARIABLES,
+    TYPOLOGY,
+    VARIABLES,
+    WOMEN_AGE_VARIABLES,
     YEARS,
 )
-from src.db import connect, create_schema, load_metrics_named, load_national, load_tables, run_query
+from src.db import (
+    connect,
+    create_schema,
+    load_metrics_named,
+    load_national,
+    load_tables,
+    run_query,
+)
 from src.extract import extract_all
 from src.geo import load_geojson, values_by_teryt
 from src.harmonise import build_unit_tables, detect_splits, harmonise
@@ -182,7 +203,7 @@ def main(refresh: bool = False) -> None:
             DB_PATH.unlink()
         DB_PATH.parent.mkdir(parents=True, exist_ok=True)
         variables = variables_table()
-        name_to_id = dict(zip(variables["short_name"], variables["variable_id"]))
+        name_to_id = dict(zip(variables["short_name"], variables["variable_id"], strict=True))
         names = obs.drop_duplicates("unit_id").set_index("unit_id")["unit_name"]
         unit_map_db = unit_map.assign(original_name=unit_map["original_unit_id"].map(names))
         observations = pd.DataFrame({
@@ -234,7 +255,6 @@ def main(refresh: bool = False) -> None:
             for year in (2002, 2010, 2017, 2020, 2024, LAST_YEAR):
                 if year in rho:
                     log.info("validation %s: Spearman GFR %.2f | age-standardised %.2f", year, *rho[year])
-            latest = validation[validation["year"] == validation["year"].max()]
 
             births = metrics[["county_id", "year", "births"]]
             groups = counties.set_index("county_id")["area_type"]

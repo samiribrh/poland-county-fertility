@@ -3,12 +3,12 @@
 import math
 
 import numpy as np
-
 import pandas as pd
 import pytest
 
 from src.metrics import (
-    build_county_metrics, gfr,
+    build_county_metrics,
+    gfr,
 )
 
 WOMEN = ["women_15_19", "women_20_24", "women_25_29", "women_30_34",

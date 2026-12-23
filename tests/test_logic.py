@@ -6,7 +6,13 @@ import pandas as pd
 import pytest
 
 from src.config import YEARS
-from src.logic import Window, classify_all, classify_county, detect_anomalies, grade_data_quality
+from src.logic import (
+    Window,
+    classify_all,
+    classify_county,
+    detect_anomalies,
+    grade_data_quality,
+)
 
 NAN = math.nan
 MEDIAN = 40.0
