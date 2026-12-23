@@ -54,9 +54,9 @@ PLURAL = plots.PLURAL
 MAP_PATTERN = {2025: "High: Kashubia, around Poznań, east of Warsaw towards Siedlce and Podlasie, southern "
                      "Małopolska. Low: the western border and the Sudetes, the north (Pomerania to Warmia), the "
                      "Bieszczady in the far south-east."}
-CHANGE_PATTERN = ("Fertility fell further than Poland's in the north (Warmia, eastern Pomerania), in Lower Silesia "
-                  "and in the far south-east, and held up best in a central band from Mazowsze and Podlasie towards "
-                  "Łódź and Kraków.")      # read off the change map 2020–22 → 2023–25
+CHANGE_PATTERN = ("Fertility fell further than Poland's in Upper Silesia, Warmia, Kujawy and Lower Silesia (and in "
+                  "the Bieszczady counties), and held up best in Małopolska, Mazowsze, the Łódź region, Podlasie and "
+                  "Opole.")      # read off the change map and the voivodeship changes, 2020–22 → 2023–25
 DEFINITIONS = """
 | Term | Meaning |
 |---|---|
@@ -305,7 +305,8 @@ with tabs[0]:
               help="Children per woman; 2.1 = replacement level.")
     births_high = int(nat["births"].idxmax())
     c2.metric(f"Births in Poland {LAST}", f"{nat.loc[LAST, 'births']:,.0f}",
-              f"{(nat.loc[LAST, 'births'] / nat.loc[births_high, 'births'] - 1) * 100:+.0f}% vs {births_high}"
+              f"{(nat.loc[LAST, 'births'] / nat.loc[births_high, 'births'] - 1) * 100:+.0f}% vs {births_high} "
+              f"(most births since {years[0]})"
               if births_high < LAST else None,
               help=f"{births_high} had the most births since {years[0]} ({nat.loc[births_high, 'births']:,.0f}).")
     c3.metric(f"Counties below Poland's fertility, {LAST}", f"{below_poland[LAST]:.0f}%",
@@ -332,15 +333,18 @@ with tabs[0]:
         else:
             stable = shown[w1_births.reindex(shown.index) >= MIN_BIRTHS]
             if len(stable) >= 2:
+                label = (lambda c: names_by_id[c].replace(f", {voivs[0]})", ")").replace(f" ({voivs[0]})", "")) \
+                    if len(voivs) == 1 else names_by_id.get
                 heading += (f"Among selected counties with {MIN_BIRTHS}+ births a year: largest relative rise "
-                            f"{names_by_id[stable.idxmax()]} ({stable.max():+.0f}%), largest fall "
-                            f"{names_by_id[stable.idxmin()]} ({stable.min():+.0f}%).")
+                            f"{label(stable.idxmax())} ({stable.max():+.0f}%), largest fall "
+                            f"{label(stable.idxmin())} ({stable.min():+.0f}%).")
         if len(voiv_change) > 1 and len(shown) / len(voiv_change) >= 5:     # fewer per voivodeship = noise
             by_voiv = pd.DataFrame({"change": shown, "voiv": metrics.drop_duplicates("county_id")
                                     .set_index("county_id")["voivodeship"].reindex(shown.index)})
             between = by_voiv.groupby("voiv")["change"].transform("mean").var() / by_voiv["change"].var()
             spread = voiv_change.max() - voiv_change.min()
-            heading += (f" Voivodeships as a whole moved {'little' if spread <= 6 else 'apart'} "
+            who = "Voivodeships as a whole" if not areas else "The selected counties, grouped by voivodeship,"
+            heading += (f" {who} moved {'little' if spread <= 6 else 'apart'} "
                         f"({voiv_change.min():+.0f}% to {voiv_change.max():+.0f}%); {between * 100:.0f}% of the "
                         "differences between counties lie between voivodeships, the rest within them.")
         spread = float(change.abs().quantile(0.98))
@@ -356,6 +360,13 @@ with tabs[0]:
         elif map_year < LAST and len(voiv_year) > 1:   # what changed since then (relative to Poland)
             voiv_last_sel = pooled_sfr(filtered[filtered["year"] == LAST], "voivodeship", [LAST])
             moved = (voiv_last_sel - voiv_year).dropna().sort_values()
+            by_type = in_map_year.groupby("county_type")[["births", "expected_births"]].sum()
+            last_type = filtered[filtered["year"] == LAST].groupby("county_type")[["births", "expected_births"]].sum()
+            if {"city", "land"} <= set(by_type.index):
+                type_then = by_type["births"] / by_type["expected_births"]
+                type_now = last_type["births"] / last_type["expected_births"]
+                heading += (f" In {map_year} land counties were at {type_then['land']:.2f} and city counties at "
+                            f"{type_then['city']:.2f} (in {LAST}: {type_now['land']:.2f} and {type_now['city']:.2f}).")
             heading += (f" In {map_year}: highest {voiv_year.index[0]} ({voiv_year.iloc[0]:.2f}), lowest "
                         f"{voiv_year.index[-1]} ({voiv_year.iloc[-1]:.2f}). By {LAST}, largest relative fall "
                         f"{moved.index[0]} ({voiv_year[moved.index[0]]:.2f} → {voiv_last_sel[moved.index[0]]:.2f}), "
@@ -419,10 +430,10 @@ with tabs[0]:
         if len(voivs) == 1:                             # the voivodeship would repeat on every row
             county_names = county_names.str.replace(f", {voivs[0]})", ")").str.replace(f" ({voivs[0]})", "")
         rank = pd.DataFrame({"County": county_names, f"SFR {W1_LABEL}": sfr_w1.reindex(eligible),
-                             f"Change vs Poland since {W0_LABEL} %": ((sfr_w1 / sfr_w0 - 1) * 100).reindex(eligible),
+                             f"vs Poland since {W0_LABEL[:4]} %": ((sfr_w1 / sfr_w0 - 1) * 100).reindex(eligible),
                              "Births a year": births_per_year.reindex(eligible).round()})
         rank = rank.sort_values(f"SFR {W1_LABEL}", ascending=False)
-        formats = {f"SFR {W1_LABEL}": "%.2f", f"Change vs Poland since {W0_LABEL} %": "%+.0f", "Births a year": "%d"}
+        formats = {f"SFR {W1_LABEL}": "%.2f", f"vs Poland since {W0_LABEL[:4]} %": "%+.0f", "Births a year": "%d"}
         if len(rank) > 10:
             left, right = st.columns(2)
             with left:
@@ -488,12 +499,17 @@ with tabs[1]:
         start_level, relative_change = sfr_w0.reindex(sel), (sfr_w1 / sfr_w0 - 1).reindex(sel)
         r = start_level.corr(relative_change)
         # r > 0: the higher the starting SFR, the higher (less negative) its change → low counties fell further
-        tail = ("counties that started lower fell further, so the gap widened" if r > 0.1 else
-                "counties that started higher fell further, so the gap narrowed" if r < -0.1 else
+        cv = {y: filtered.loc[filtered["year"] == y, "sfr"].pipe(lambda v: v.std() / v.mean()) for y in (BASE, LAST)}
+        spread = "widened" if cv[LAST] - cv[BASE] >= 0.01 else "narrowed" if cv[BASE] - cv[LAST] >= 0.01 else "unchanged"
+        tail = ("counties that started lower fell further" if r > 0.1 else
+                "counties that started higher fell further" if r < -0.1 else
                 "the change was unrelated to the starting level")
+        consistent = (r > 0.1 and spread == "widened") or (r < -0.1 and spread == "narrowed")
+        tail += f" (r = {r:+.2f} between the starting SFR and its change)"
+        tail += (f", so the gap {spread}." if consistent else
+                 f". The spread itself is {spread} (CV {cv[BASE]:.3f} → {cv[LAST]:.3f}).")
         st.caption(f"Coefficient of variation (CV) = spread relative to the level. Between {W0_LABEL} and "
-                   f"{W1_LABEL}, {tail} (r = {r:+.2f} between the starting SFR and its change). Compare from "
-                   f"{BASE}: earlier years sit on other census bases.")
+                   f"{W1_LABEL}, {tail} Compare from {BASE}: earlier years sit on other census bases.")
 
 # --- Why births fell ----------------------------------------------------------------
 with tabs[2]:
@@ -510,14 +526,20 @@ with tabs[2]:
                     f"{pts['share_fertility']:+.0f} points, fewer women {pts['share_women']:+.0f}, their age structure "
                     f"{pts['share_age_structure']:+.0f}.** This period crosses the 2020 census rebasing. Nationally it "
                     "changed women aged 15–49 by under 1%, so Poland's split holds; area types are not compared here.")
-        draw(plots.plot_births_decomposition, parts, START, LAST)
+        k1, k2, k3 = st.columns(3)
+        k1.metric("Lower fertility at each age", f"{pts['share_fertility']:+.0f} points")
+        k2.metric("Older women (age structure)", f"{pts['share_age_structure']:+.0f} points")
+        k3.metric("Fewer women 15–49", f"{pts['share_women']:+.0f} points")
+        st.caption("Births = women 15–49 × (expected births per woman, given their ages) × (actual ÷ expected); the "
+                   f"three parts add up to the {p['births_change_pct']:+.0f}% change. Expected births use the "
+                   f"national rates of {START}.")
     elif n_counties < MIN_COUNTIES:
         st.warning(f"Only {n_counties} {'county' if n_counties == 1 else 'counties'} selected: too few for a "
                    f"stable decomposition (at least {MIN_COUNTIES}).")
         parts = None
     else:
         parts = decomposition_for(tuple(sorted(selected_ids)), BASE, LAST, db_modified)
-        keep_areas = [a for a in AREAS if counties_in_area.get(a, 0) >= MIN_AREA_COUNTIES]   # stable decomposition
+        keep_areas = shown_areas                       # same rule as the Trends tab: 3+ counties or 10%+ of births
         area_parts = parts[parts["group"].isin(keep_areas)]
         area_parts = area_parts.assign(rank=area_parts["group"].map(AREAS.index)).sort_values("rank").drop(columns="rank")
         if is_filtered:
@@ -551,11 +573,9 @@ with tabs[2]:
                      f"{ages.min():+.0f} points{' everywhere' if similar else ''}.")
         st.markdown(line)
         draw(plots.plot_births_decomposition, parts, BASE, LAST)
-        not_split = [f"{a.lower()} ({counties_in_area[a]})" for a in AREAS
-                     if 0 < counties_in_area.get(a, 0) < MIN_AREA_COUNTIES]
-        if not_split:
-            st.caption(f"Not shown separately (fewer than {MIN_AREA_COUNTIES} counties, but included in "
-                       f"\"Selected counties\"): {listing(not_split)}.")
+        if hidden_areas:
+            st.caption(f"Not shown separately (fewer than {MIN_AREA_COUNTIES} counties and under 10% of the births, "
+                       f"but included in \"Selected counties\"): {listing(hidden_areas)}.")
     if parts is not None and period_start == BASE:
         st.caption("Births = women 15–49 × (expected births per woman, given their ages) × (actual ÷ expected). "
                    "Each bar splits the % change in births into these three parts; expected births in both years use "
@@ -576,6 +596,12 @@ with tabs[2]:
 # --- What goes with fertility ---------------------------------------------------------
 with tabs[3]:
     assoc_year = st.slider("Year", min_value=years[0], max_value=LAST, value=LAST, key="assoc_year")
+    if assoc_year < BASE:
+        st.caption(f"⚠ Before {BASE} the registers increasingly missed young people living in the big cities and "
+                   "kept emigrants registered at home, so big-city fertility looks too high and emigration areas' too "
+                   "low, which moves their position in every correlation. Correlations in those years "
+                   f"(especially weighted by births) are partly an artefact of that drift; compare years from {BASE} "
+                   "on.")
     in_year = filtered[filtered["year"] == assoc_year]
     if len(in_year) < MIN_COUNTIES:
         st.warning(f"Only {len(in_year)} counties selected: too few for a meaningful correlation "
@@ -609,9 +635,11 @@ with tabs[3]:
                 r_last = filtered[filtered["year"] == LAST][["dwellings_per_1000", "sfr"]].corr().iloc[0, 1]
                 inside = {a: g[["dwellings_per_1000", "sfr"]].corr(method="spearman").iloc[0, 1]
                           for a, g in frame.groupby("area_type") if len(g) >= 10}
-                line += (f" Across all counties these associations emerged in the mid-2010s: housing and fertility "
-                         f"r = {frame[['dwellings_per_1000', 'sfr']].corr().iloc[0, 1]:+.2f} in {assoc_year}, "
-                         f"{r_last:+.2f} in {LAST} (plain correlation).")
+                r_base = filtered[filtered["year"] == BASE][["dwellings_per_1000", "sfr"]].corr().iloc[0, 1]
+                line += (f" Across all counties housing and fertility r = "
+                         f"{frame[['dwellings_per_1000', 'sfr']].corr().iloc[0, 1]:+.2f} in {assoc_year}; on the "
+                         f"current census base it rose from {r_base:+.2f} ({BASE}) to {r_last:+.2f} ({LAST}) (plain "
+                         "correlation).")
                 if inside and max(inside.values()) >= 0.2:
                     line += (f" Inside area types the housing link was already there in {assoc_year} (rank "
                              f"correlation up to {max(inside.values()):+.2f}, {PLURAL[max(inside, key=inside.get)]}); "
@@ -634,8 +662,10 @@ with tabs[3]:
                     size_note = "no clear association overall either way"
                 elif abs(r_weighted) < abs(r_plain) - 0.05:
                     size_note = "weaker, so the association is weaker among the large counties"
-                elif abs(r_weighted) > abs(r_plain) + 0.05:
+                elif abs(r_weighted) > abs(r_plain) + 0.05 and abs(r_weighted) >= 0.3:
                     size_note = "stronger, so the association is clearer among the large counties"
+                elif abs(r_weighted) > abs(r_plain) + 0.05:
+                    size_note = "somewhat stronger, but still weak"
                 else:
                     size_note = "about the same, so small counties do not drive it"
                 st.caption(f"Each county counts once here (r = {r_plain:+.2f}). Weighted by births, "
@@ -681,12 +711,12 @@ with tabs[4]:
     if years[0] < CENSUS_BASE <= LAST:
         fig.add_vline(x=CENSUS_BASE - 0.5, line_dash="dash", line_color=plots.NEUTRAL)
     voiv_name = one["voivodeship"].iloc[-1]
-    profile_title = (f"{(one.loc[LAST, 'sfr'] - 1) * 100:+.0f}% vs Poland in {LAST} "
-                     f"({voiv_name}: {(voiv_sfr[LAST] - 1) * 100:+.0f}%)")
+    profile_title = (f"Since {BASE}: {one.loc[BASE, 'sfr']:.2f} → {one.loc[LAST, 'sfr']:.2f}; "
+                     f"{voiv_name} {voiv_sfr[BASE]:.2f} → {voiv_sfr[LAST]:.2f}")
     births_since = (one.loc[LAST, "births"] / one["births"].iloc[0] - 1) * 100
     poland_since = (nat.loc[LAST, "births"] / nat["births"].iloc[0] - 1) * 100
-    births_index = one["births"] / one.loc[BASE, "births"] * 100
-    poland_index = nat["births"] / nat.loc[BASE, "births"] * 100
+    births_index = one["births"] / one["births"].iloc[0] * 100              # indexed to the first year,
+    poland_index = nat["births"] / nat["births"].iloc[0] * 100             # like the title
     births_fig = go.Figure()
     births_fig.add_scatter(x=births_index.index, y=births_index.values, name=short_name(one["name"].iloc[-1]),
                            mode="lines+markers", line={"color": plots.BLUE})
@@ -694,7 +724,7 @@ with tabs[4]:
                            line={"color": plots.NEUTRAL})
     for f, title, y_title in ((fig, profile_title, "Age-standardised fertility (SFR)"),
                               (births_fig, f"Births since {years[0]}: {births_since:+.0f}% (Poland {poland_since:+.0f}%)",
-                               f"Births ({BASE} = 100)")):
+                               f"Births ({years[0]} = 100)")):
         f.update_layout(height=360, title=title, yaxis_title=y_title, xaxis_title="", font={"size": 14},
                         margin={"l": 10, "r": 10, "t": 40, "b": 10}, legend_title_text="",
                         legend={"orientation": "h", "y": -0.15})
@@ -808,12 +838,12 @@ and which local conditions are *associated* with it ({years[0]}–{LAST})?
 fertility fell in {'every county' if n_fell == n_total else f'{n_fell} of {n_total} counties'} (median
 {abs(tfr_change.median()):.0f}%).
 Relative to Poland it is highest in {top_voivs} and in the suburban rings of the big cities, and lowest in
-{bottom_voivs} and in the big cities themselves. It is falling further in the north, Lower Silesia and the far
-south-east, and holding up best in central Poland. Births fall least in the suburban rings, the only area type
-gaining women of childbearing age. Since the mid-2010s higher fertility has gone with new housing and in-migration
-and lower fertility with unemployment; before that these links were weak across all counties, though already
-visible inside area types. Wage levels show no association overall: inside the suburban rings higher wages go with
-higher fertility, inside the metro cores with lower.
+{bottom_voivs} and in the big cities themselves. It is falling further in Upper Silesia, Warmia, Kujawy and Lower
+Silesia, and holding up best in Małopolska, Mazowsze, the Łódź region and Podlasie. Births fall least in the suburban rings, the only area type
+gaining women of childbearing age. In {LAST} higher fertility goes with new housing and in-migration and lower
+fertility with unemployment; on the current census base the housing link strengthened from {BASE} to {LAST}. Wage
+levels show no association overall; since {BASE}, inside the suburban rings higher wages go with higher fertility
+and inside the metro cores with lower.
 
 **Data.** [GUS Bank Danych Lokalnych](https://bdl.stat.gov.pl/bdl/start) (Statistics Poland), API v1. County
 borders: [jusuff/PolandGeoJson](https://github.com/jusuff/PolandGeoJson) (public domain).
@@ -826,7 +856,7 @@ Individual project, *Python and SQL: intro*, University of Warsaw, 2026/27 — S
 - County-level (ecological) data: associations between counties say nothing about individual decisions.
 - Confounding and reverse causality: urbanisation, age structure, migration and housing are intertwined.
 - Each county counts once in the correlations; weighted by births, the housing and unemployment associations are
-  weaker (net migration's is not).
+  weaker in 2020–25 (net migration's is not). Before 2020 registration drift inflates the weighted values.
 - Registration drift: between censuses the registered population drifts from reality, which may inflate the
   2020–25 divergence between counties; the next census will tell.
 - Census rebasing (2010, 2020) changes population denominators by −9% to +13.5% in single counties; changes are

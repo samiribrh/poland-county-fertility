@@ -1,4 +1,4 @@
-"""Tests for the SQLite schema, loader and the eight named queries."""
+"""Tests for the SQLite schema, loader and the nine named queries."""
 
 import sqlite3
 
@@ -10,7 +10,7 @@ from src.db import connect, create_schema, run_query
 
 QUERY_PARAMS = {
     "top_bottom_counties": {"year": 2024, "n": 2, "min_births": 0},
-    "wage_quintiles_gfr": {"year": 2024},
+    "wage_quintiles": {"year": 2024},
     "change_ranked": {"y0": 2014, "y1": 2024},
 }
 
@@ -213,3 +213,25 @@ def test_change_ranked_pools_three_year_windows(fixture_db):
     df = run_query(connect(fixture_db), "change_ranked", {"y0": 2014, "y1": 2024})
     for name, sfr_end in zip(df["county_name"], df["sfr_end"]):
         assert sfr_end == pytest.approx(2 * single[names[name]], abs=1e-3)
+
+
+
+def test_wage_quintiles_report_pooled_sfr(fixture_db):
+    df = run_query(connect(fixture_db), "wage_quintiles", {"year": 2024})
+    assert {"wage_quintile", "n_counties", "pooled_sfr", "births"} <= set(df.columns)
+    assert df["n_counties"].sum() == 4
+
+
+def test_city_vs_land_trend_uses_sfr(fixture_db):
+    df = run_query(connect(fixture_db), "city_vs_land_trend")
+    assert {"county_type", "year", "sfr"} <= set(df.columns)
+    city = df[(df["county_type"] == "city") & (df["year"] == 2024)].iloc[0]
+    conn = sqlite3.connect(fixture_db)
+    births, expected = conn.execute("""SELECT SUM(m.births), SUM(m.expected_births) FROM county_metrics m
+        JOIN counties c USING (county_id) WHERE c.county_type = 'city' AND m.year = 2024""").fetchone()
+    assert city["sfr"] == pytest.approx(births / expected)
+
+
+def test_typology_by_area_counts_every_county(fixture_db):
+    df = run_query(connect(fixture_db), "typology_by_area")
+    assert {"area_type", "type", "n_counties"} <= set(df.columns) and df["n_counties"].sum() == 4

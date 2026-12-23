@@ -136,7 +136,7 @@ def test_save_all_writes_png(tmp_path, all_figures):
 
 def test_distribution_title_states_the_spread_change(metrics_named):
     fig = plots.plot_distribution(metrics_named, (2014, 2025))
-    title = fig._suptitle.get_text()
+    title = fig._suptitle.get_text().replace("\n", " ")
     assert "drifted apart" in title and "CV" in title
     assert fig.axes[0].get_ylabel() == "Density"
     assert len(fig.axes) == 2 and fig.axes[1].lines                    # CV over time
@@ -152,7 +152,7 @@ def test_by_voivodeship_marks_poland_and_names_extremes(metrics_named):
 
 def test_area_type_trends_title_states_metropolitan_share(areas):
     fig = plots.plot_area_type_trends(areas, break_years=[2020])
-    assert "share of births" in fig._suptitle.get_text()
+    assert "share of births" in fig._suptitle.get_text().replace("\n", " ")
     assert len(fig.axes) == 2
     assert "suburban ring" in fig.axes[1].get_title().lower()    # SFR panel names the highest type
     assert fig.axes[0].get_legend() is not None
@@ -160,11 +160,11 @@ def test_area_type_trends_title_states_metropolitan_share(areas):
 
 def test_area_type_trends_title_for_one_area(areas):
     fig = plots.plot_area_type_trends(areas[areas["area_type"] == "Periphery"])
-    assert "Metro" not in fig._suptitle.get_text()
+    assert "Metro" not in fig._suptitle.get_text().replace("\n", " ")
 
 
 def test_national_trend_title_states_change_since_peak(national):
-    title = plots.plot_national_trend(national)._suptitle.get_text()
+    title = plots.plot_national_trend(national)._suptitle.get_text().replace("\n", " ")
     assert "since 2017" in title and "1.48" in title and "1.08" in title
 
 
@@ -184,13 +184,13 @@ def test_trend_uses_integer_year_ticks(national):
 def test_small_multiples_title_names_movers(voiv_by_year):
     trending = voiv_by_year.assign(sfr=voiv_by_year["sfr"] + (voiv_by_year["year"] - 2002) * 0.004
                                    * voiv_by_year["voivodeship"].map({"Małopolskie": -1, "Mazowieckie": 1, "Śląskie": 0}))
-    title = plots.plot_voiv_small_multiples(trending)._suptitle.get_text()
+    title = plots.plot_voiv_small_multiples(trending)._suptitle.get_text().replace("\n", " ")
     assert "largest fall Małopolskie" in title and "largest rise Mazowieckie" in title
 
 
 def test_small_multiples_single_voivodeship_title(voiv_by_year):
     one = voiv_by_year[voiv_by_year["voivodeship"] == "Śląskie"]
-    title = plots.plot_voiv_small_multiples(one)._suptitle.get_text()
+    title = plots.plot_voiv_small_multiples(one)._suptitle.get_text().replace("\n", " ")
     assert title.startswith("Śląskie") and "lowest" not in title
 
 
@@ -208,7 +208,8 @@ def test_relationship_uses_sfr_and_area_colours(metrics_named):
     assert "age-standardised" in ax.get_ylabel().lower()
     legend = [t.get_text() for t in ax.get_legend().get_texts()]
     assert set(AREAS) <= set(legend)
-    assert "r = " in ax.get_title() and "within area types" in ax.get_title()
+    title = ax.get_title().replace("\n", " ")
+    assert "r = " in title and "within area types" in title
 
 
 def test_relationship_drops_nan_rows(metrics_named):
@@ -295,12 +296,12 @@ def test_by_voivodeship_sorted_by_pooled_value():
 
 
 def test_decomposition_title_states_fertility_share(decomposition):
-    title = plots.plot_births_decomposition(decomposition, 2020, 2025)._suptitle.get_text()
+    title = plots.plot_births_decomposition(decomposition, 2020, 2025)._suptitle.get_text().replace("\n", " ")
     assert "lower fertility" in title.lower() and "%" in title
 
 
 def test_associations_title_names_strongest(correlations):
-    title = plots.plot_associations(correlations, 2025).axes[0].get_title()
+    title = plots.plot_associations(correlations, 2025).axes[0].get_title().replace("\n", " ")
     assert "New dwellings (+)" in title and "unemployment (−)" in title
 
 
@@ -313,7 +314,7 @@ def test_map_colour_limits(geojson):
 
 def test_associations_title_uses_threshold_and_names_all_strong(correlations):
     weak = correlations.assign(raw=0.05, controlled=[0.12] + [0.02] * (len(correlations) - 1))
-    assert "no association reaches" in plots.plot_associations(weak, 2010).axes[0].get_title()
+    assert "no association reaches" in plots.plot_associations(weak, 2010).axes[0].get_title().replace("\n", " ")
 
 
 def test_associations_band_follows_n(correlations):
@@ -323,13 +324,13 @@ def test_associations_band_follows_n(correlations):
 
 def test_area_type_trends_one_area_draws_only_fertility(areas):
     fig = plots.plot_area_type_trends(areas[areas["area_type"] == "Periphery"], break_years=[2020])
-    assert len(fig.axes) == 1 and "highest" not in fig.axes[0].get_title()
+    assert len(fig.axes) == 1 and "highest" not in fig.axes[0].get_title().replace("\n", " ")
 
 
 def test_area_type_titles_use_plural_and_break_year(areas):
     fig = plots.plot_area_type_trends(areas, break_years=[2010])
-    title = fig.axes[1].get_title()
-    assert "citys" not in title and "peripherys" not in title and "(2010)" in title
+    title = fig.axes[1].get_title().replace("\n", " ")
+    assert "citys" not in title and "peripherys" not in title and "2010" in title
 
 
 def test_break_lines_sit_between_years(national):
@@ -340,7 +341,7 @@ def test_break_lines_sit_between_years(national):
 
 def test_small_multiples_trivial_change_says_so(voiv_by_year):
     flat = voiv_by_year.assign(sfr=1.0)
-    title = plots.plot_voiv_small_multiples(flat)._suptitle.get_text()
+    title = plots.plot_voiv_small_multiples(flat)._suptitle.get_text().replace("\n", " ")
     assert "barely moved" in title
 
 
@@ -358,14 +359,14 @@ def test_distribution_uses_common_bins(metrics_named):
 def test_small_multiples_never_calls_a_fall_a_rise(voiv_by_year):
     falling = voiv_by_year.assign(sfr=voiv_by_year["sfr"] - (voiv_by_year["year"] - 2002) * 0.004
                                   * voiv_by_year["voivodeship"].map({"Małopolskie": 1, "Mazowieckie": 3, "Śląskie": 2}))
-    title = plots.plot_voiv_small_multiples(falling)._suptitle.get_text()
+    title = plots.plot_voiv_small_multiples(falling)._suptitle.get_text().replace("\n", " ")
     assert "rise" not in title and "smallest fall Małopolskie" in title
 
 
 def test_small_multiples_quote_the_census_base_step(voiv_by_year):
     trending = voiv_by_year.assign(sfr=voiv_by_year["sfr"] + (voiv_by_year["year"] - 2002) * 0.004
                                    * voiv_by_year["voivodeship"].map({"Małopolskie": -1, "Mazowieckie": 1, "Śląskie": 0}))
-    title = plots.plot_voiv_small_multiples(trending)._suptitle.get_text()
+    title = plots.plot_voiv_small_multiples(trending)._suptitle.get_text().replace("\n", " ")
     assert title.count("→") >= 4                    # 2002 → 2020 → 2025 for the two movers
 
 
@@ -374,14 +375,14 @@ def test_relationship_names_groups_when_sign_differs(metrics_named):
     metro = df["area_type"] == "Metro core"
     df.loc[metro, "sfr"] = 2 - df.loc[metro, "dwellings_per_1000"] / 10           # negative inside metro cores
     df.loc[~metro, "sfr"] = df.loc[~metro, "dwellings_per_1000"] / 10             # positive elsewhere
-    title = plots.plot_relationship(df, 2025).axes[0].get_title()
+    title = plots.plot_relationship(df, 2025).axes[0].get_title().replace("\n", " ")
     assert "metro cores" in title and "-0.00" not in title
 
 
 def test_decomposition_title_compares_areas(decomposition):
     two_areas = pd.concat([decomposition, decomposition.iloc[[1]].assign(group="Periphery", share_women=-15.0,
                                                                            births_change_pct=-35.0)])
-    title = plots.plot_births_decomposition(two_areas, 2020, 2025)._suptitle.get_text()
+    title = plots.plot_births_decomposition(two_areas, 2020, 2025)._suptitle.get_text().replace("\n", " ")
     assert "number of women" in title
 
 
@@ -409,3 +410,35 @@ def test_distribution_uses_fewer_bins_for_few_counties(metrics_named):
     few = metrics_named[metrics_named["county_id"].isin([f"c{i}" for i in range(20)])]
     ax = plots.plot_distribution(few, (2014, 2025)).axes[0]
     assert len([p for p in ax.patches if p.get_height() > 0]) <= 2 * 10
+
+
+def test_distribution_calls_a_tiny_change_unchanged(metrics_named):
+    same = metrics_named.copy()
+    same.loc[same["year"] == 2025, "sfr"] = same.loc[same["year"] == 2014, "sfr"].to_numpy() * 1.001
+    title = plots.plot_distribution(same, (2014, 2025))._suptitle.get_text().replace("\n", " ")
+    assert "unchanged" in title and "drifted apart" not in title
+
+
+def test_small_multiples_two_panels_stay_readable(voiv_by_year):
+    two = voiv_by_year[voiv_by_year["voivodeship"].isin(["Małopolskie", "Śląskie"])]
+    fig = plots.plot_voiv_small_multiples(two)
+    assert fig.get_figwidth() >= 8
+    assert all(len(line) <= 110 for line in fig._suptitle.get_text().splitlines())
+
+
+def test_area_types_two_types_without_total_show_no_mirror_share_panel(areas):
+    two = areas[areas["area_type"].isin(["Periphery", "Suburban ring"])]
+    fig = plots.plot_area_type_trends(two, break_years=[2010])
+    assert len(fig.axes) == 1 and "fertility" in fig._suptitle.get_text().lower()
+    assert "→" in fig._suptitle.get_text()                        # a message, not just "by area type"
+
+
+def test_relationship_weak_groups_do_not_count_as_sign_difference(metrics_named):
+    title = plots.plot_relationship(metrics_named, 2025).axes[0].get_title()   # random data: weak everywhere
+    assert "sign differs" not in title
+
+
+def test_long_titles_are_wrapped(correlations):
+    long = correlations.rename(index=lambda v: v + " with a very long descriptive label for testing")
+    ax = plots.plot_associations(long, 2025).axes[0]
+    assert all(len(line) <= 110 for line in ax.get_title().splitlines())

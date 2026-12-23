@@ -41,8 +41,8 @@ def test_classify_all_uses_national_change():
             "year": [2014, 2024, 2014, 2024],
             "gfr": [50.0, 25.0, 40.0, 38.0],      # A: −50%, B: −5%
             "wage_index": [100.0, 110.0, 90.0, 90.0],
-            "births": [50.0, 25.0, 40.0, 38.0],
-            "women_15_49": [1000.0, 1000.0, 1000.0, 1000.0],
+            "births": [5000.0, 2500.0, 4000.0, 3800.0],          # large enough to classify (300+ a year)
+            "women_15_49": [100000.0, 100000.0, 100000.0, 100000.0],
         }
     )
     out = classify_all(metrics, start=Window(2014, 2014), end=Window(2024, 2024), rate="gfr").set_index("county_id")
@@ -156,3 +156,22 @@ def test_poisson_z_compares_observed_with_expected_births():
 
     assert poisson_z(observed=80.0, expected=100.0) == pytest.approx(-2.0)
     assert math.isnan(poisson_z(observed=5.0, expected=0.0))
+
+
+def test_small_county_fall_is_not_called_faster_decline():
+    # a 10%+ relative fall in a county with 150 births a year is within its chance variation
+    small = classify_county(45.0, MEDIAN, 110.0, WAGE_MEDIAN, -40.0, NATIONAL, births_per_year=150)
+    large = classify_county(45.0, MEDIAN, 110.0, WAGE_MEDIAN, -40.0, NATIONAL, births_per_year=900)
+    assert small == "Higher wage, higher fertility" and large == "Faster decline"
+
+
+def test_classify_all_passes_births_per_year():
+    rows = []
+    for cid, births in (("big", 1000.0), ("small", 100.0)):
+        for year, factor in ((2014, 1.0), (2024, 0.5)):
+            rows.append({"county_id": cid, "year": year, "births": births * factor, "expected_births": births,
+                         "wage_index": 90.0})
+    rows += [{"county_id": "flat", "year": y, "births": 800.0, "expected_births": 800.0, "wage_index": 90.0}
+             for y in (2014, 2024)]
+    out = classify_all(pd.DataFrame(rows), start=Window(2014, 2014), end=Window(2024, 2024)).set_index("county_id")
+    assert out.loc["big", "type"] == "Faster decline" and out.loc["small", "type"] != "Faster decline"

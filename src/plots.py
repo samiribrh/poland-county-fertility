@@ -9,6 +9,7 @@ associations, never causes.
 
 from __future__ import annotations
 
+import textwrap
 import threading
 from pathlib import Path
 
@@ -79,6 +80,11 @@ def _year_ticks(ax, first: int, last: int) -> None:
     ax.set_xticks([y for y in range(last, first - 1, -3)][::-1])
 
 
+def _wrap(text: str, width: int = 100) -> str:
+    """Wrap a long title line by line, so titles never widen the figure."""
+    return "\n".join(textwrap.fill(line, width) for line in text.split("\n"))
+
+
 def _cv(values: pd.Series) -> float:
     """Coefficient of variation: spread relative to the level."""
     return float(values.std() / values.mean())
@@ -101,7 +107,7 @@ def plot_distribution(metrics: pd.DataFrame, years: tuple[int, int], col: str = 
     bins = np.histogram_bin_edges(both, bins=25 if n >= 100 else max(6, n // 3))   # same bins for both years
     for year, color in zip(years, (BLUE, ORANGE)):
         sns.histplot(df[df["year"] == year][col], ax=ax1, color=color, stat="density", kde=True, alpha=0.35,
-                     bins=bins, kde_kws={"cut": 0}, edgecolor="white", label=f"{year}  (CV {cv_by_year[year]:.2f})")
+                     bins=bins, kde_kws={"cut": 3}, edgecolor="white", label=f"{year}  (CV {cv_by_year[year]:.2f})")
     if col == "sfr":
         ax1.axvline(1.0, color=INK_2, linewidth=0.8)
     ax1.set(xlabel=LABELS.get(col, col), ylabel="Density")
@@ -113,9 +119,12 @@ def plot_distribution(metrics: pd.DataFrame, years: tuple[int, int], col: str = 
     _year_ticks(ax2, int(cv_by_year.index.min()), int(cv_by_year.index.max()))
     ax2.set_title("spread between counties each year (dashed: census rebasing)", fontsize=10,
                   fontweight="normal", color=INK_2)
-    verb = "drifted apart" if cv_by_year[last] > cv_by_year[first] else "converged"
-    fig.suptitle(f"Counties {verb} {first}–{last}: CV {cv_by_year[first]:.2f} → {cv_by_year[last]:.2f}",
-                 fontweight="bold")
+    step = cv_by_year[last] - cv_by_year[first]
+    verb = ("spread unchanged" if abs(step) < 0.01 else "drifted apart" if step > 0 else "converged")
+    head = f"Counties {verb}" if verb != "spread unchanged" else "Spread between counties unchanged"
+    fig.suptitle(f"{head} {first}–{last}: CV {cv_by_year[first]:.3f} → {cv_by_year[last]:.3f}"
+                 if abs(step) < 0.01 else
+                 f"{head} {first}–{last}: CV {cv_by_year[first]:.2f} → {cv_by_year[last]:.2f}", fontweight="bold")
     fig.tight_layout()
     return fig
 
@@ -174,7 +183,8 @@ def plot_area_type_trends(areas: pd.DataFrame, break_years: list[int] | None = N
     first, last = int(share.index.min()), int(share.index.max())
     breaks = [y for y in (break_years or []) if first < y <= last]
     since = min(y for y in sfr.index if y >= breaks[-1]) if breaks else first   # rates on one census base
-    with_shares = len(present) > 1 or total_births is not None     # one type of the selection = a flat 100%
+    # shares of the types shown are a flat 100% for one type and two mirror-image lines for two
+    with_shares = total_births is not None or len(present) >= 3
     if with_shares:
         fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12.5, 4.8))
     else:
@@ -192,16 +202,17 @@ def plot_area_type_trends(areas: pd.DataFrame, break_years: list[int] | None = N
                      textcoords="offset points", fontsize=8, color=INK_2, ha="right", va="bottom")
     if len(present) > 1:
         top = sfr.loc[last, present].idxmax()
-        panel = f"{last}: highest in {PLURAL[top]} ({sfr.loc[last, top]:.2f})"
-        if "Periphery" in present:
-            panel += (f"; periphery {sfr.loc[since, 'Periphery']:.2f} ({since}) → "
-                      f"{sfr.loc[last, 'Periphery']:.2f}")
+        panel = (f"{last}: highest in {PLURAL[top]} ({sfr.loc[since, top]:.2f} in {since} → "
+                 f"{sfr.loc[last, top]:.2f})")
+        bottom = sfr.loc[last, present].idxmin()
+        panel += f"; lowest in {PLURAL[bottom]} ({sfr.loc[since, bottom]:.2f} → {sfr.loc[last, bottom]:.2f})"
     else:
         panel = (f"{present[0]}: fertility relative to Poland {sfr.loc[since, present[0]]:.2f} ({since}) → "
                  f"{sfr.loc[last, present[0]]:.2f} ({last})")
-    ax2.set_title(panel, fontsize=10)
+    ax2.set_title(_wrap(panel, 62), fontsize=10)
     scope = "of Poland's births" if total_births is not None else "of births shown"
-    title = f"Fertility by area type, {first}–{last}"
+    title = _wrap(panel.replace(f"{last}: highest", f"Fertility relative to Poland, {last}: highest"), 80) \
+        if len(present) > 1 else f"Fertility relative to Poland, {since}–{last}"
     if with_shares:
         metro = [a for a in ("Metro core", "Suburban ring") if a in present]
         if len(metro) == 2:
@@ -275,13 +286,16 @@ def plot_voiv_small_multiples(voiv_by_year: pd.DataFrame, break_year: int | None
     df = voiv_by_year.dropna(subset=["sfr"])
     first, last = int(df["year"].min()), int(df["year"].max())
     order = sorted(df["voivodeship"].unique(), key=polish_sort_key)
-    grid = sns.FacetGrid(df, col="voivodeship", col_order=order, col_wrap=min(4, len(order)), height=2.2,
-                         aspect=1.4, sharey=True)
+    columns = min(4, len(order))
+    aspect = 1.4 if columns >= 4 else 1.4 * 4 / (columns + 1)          # few panels: wider, still readable
+    grid = sns.FacetGrid(df, col="voivodeship", col_order=order, col_wrap=columns, height=2.2,
+                         aspect=aspect, sharey=True)
     for ax, name in zip(grid.axes.flat, order):
         part = df[df["voivodeship"] == name]
         ax.plot([first, last], [1.0, 1.0], color=NEUTRAL, linewidth=1)
-        if break_year and first < break_year <= last:
-            ax.axvline(break_year - BREAK_OFFSET, color=NEUTRAL, linestyle="--", linewidth=0.8)
+        for year in sorted({2010, break_year} - {None}):          # both census rebasings, as in figs 1 and 4
+            if first < year <= last:
+                ax.axvline(year - BREAK_OFFSET, color=NEUTRAL, linestyle="--", linewidth=0.8)
         ax.plot(part["year"], part["sfr"], color=BLUE)
         ax.set_title(name, fontsize=9)
         ax.xaxis.set_major_locator(MaxNLocator(integer=True, nbins=4))
@@ -310,7 +324,7 @@ def plot_voiv_small_multiples(voiv_by_year: pd.DataFrame, break_year: int | None
             if with_base:
                 recent = (wide.loc[last] - wide.loc[base]).abs().max()
                 title += f";\nsince the {base} census base every voivodeship moved by at most {recent:.2f}"
-    grid.figure.suptitle(title, fontweight="bold", fontsize=11)
+    grid.figure.suptitle(_wrap(title, 105), fontweight="bold", fontsize=11)
     grid.figure.tight_layout()
     return grid.figure
 
@@ -338,21 +352,23 @@ def plot_relationship(metrics_named: pd.DataFrame, year: int, x: str = "dwelling
         slope, intercept = np.polyfit(df[x], df[y], 1)
         xs = np.linspace(df[x].min(), df[x].max(), 50)
         ax.plot(xs, intercept + slope * xs, color=INK, linewidth=1.5, label="linear fit")
-        residual = (df[y] - (intercept + slope * df[x])).abs()
-        for _, row in df.loc[residual.nlargest(2).index].iterrows():      # name the two biggest outliers
+        for index, offset in ((df[y].idxmax(), (-10, 8)), (df[y].idxmin(), (10, 4))):   # name the extremes
+            row = df.loc[index]
             ax.annotate(row["name"].replace("City with powiat status ", "").replace("Powiat ", ""),
-                        (row[x], row[y]), xytext=(4, 4), textcoords="offset points", fontsize=8, color=INK_2)
+                        (row[x], row[y]), xytext=offset, textcoords="offset points", fontsize=8, color=INK_2,
+                        ha="right" if offset[0] < 0 else "left",
+                        arrowprops={"arrowstyle": "-", "color": INK_2, "linewidth": 0.6})
     ax.set(xlabel=LABELS.get(x, x), ylabel=LABELS.get(y, y))
     name = LABELS.get(x, x).split(" (")[0]
     inside = ""
     if len(within) > 1:
         low, high = min(within, key=within.get), max(within, key=within.get)
-        if within[low] < -0.1 < 0.1 < within[high]:
+        if within[low] <= -0.3 and within[high] >= 0.3:                # both clearly non-zero
             inside = (f"; inside area types the sign differs ({PLURAL[high]} {_r(within[high])}, "
                       f"{PLURAL[low]} {_r(within[low])})")
         else:
             inside = f"; rank correlation within area types {_r(within[low])} to {_r(within[high])}"
-    ax.set_title(f"{name} and fertility, {year}: r = {_r(r)} (n = {len(df)}){inside}", fontsize=11)
+    ax.set_title(_wrap(f"{name} and fertility, {year}: r = {_r(r)} (n = {len(df)}){inside}", 95), fontsize=11)
     ax.legend(frameon=True, framealpha=0.9, fontsize=9, loc="best")
     return fig
 
@@ -387,8 +403,8 @@ def plot_associations(table: pd.DataFrame, year: int, n: int = 379, strong: floa
     message = message[:1] + message[1:].lower()             # one capital: it is a sentence
     if parts and zero:
         message += f"; {' and '.join(zero)} ≈ 0"
-    ax.set_title(f"What goes with fertility, {year}: {message}\n(controlled for urbanisation and the share of "
-                 "women aged 25–34)", fontsize=11)
+    ax.set_title(_wrap(f"What goes with fertility, {year}: {message}\n(controlled for urbanisation and the share "
+                       "of women aged 25–34)", 95), fontsize=11)
     ax.legend(frameon=False, loc="lower right")
     fig.tight_layout()
     return fig

@@ -40,21 +40,25 @@ RATES = {"gfr": ("women_15_49", 1000.0), "sfr": ("expected_births", 1.0)}
 
 def classify_county(
     level: float, level_median: float, wage_index: float, wage_median: float,
-    pct_change: float, national_pct_change: float,
+    pct_change: float, national_pct_change: float, births_per_year: float | None = None,
 ) -> str:
     """Return the county type. Rules are checked in order; the first match wins.
 
     1. any input missing                        → "Insufficient data"
-    2. change > margin worse than the country   → "Faster decline"
+    2. change > margin worse than the country,
+       in a county large enough to measure it   → "Faster decline"
+       (below ``small_county_births`` births a year a 10% relative fall is within chance
+       variation: 14% of such counties cross it, against 1% of larger ones)
     3–6. wage above/below the MEDIAN county × fertility above/below the median county.
     The wage threshold is the median county, not the national average (index 100),
-    which a few big cities pull up: only 29 of 379 counties exceed 100 (2025).
+    which a few big cities pull up: only 28 of 379 counties exceed 100 (2025).
     The wage index is workplace-based (wages paid by firms located in the county).
     """
     inputs = [level, level_median, wage_index, wage_median, pct_change, national_pct_change]
     if any(x is None or math.isnan(x) for x in inputs):
         return "Insufficient data"
-    if pct_change < national_pct_change - TYPOLOGY["fast_decline_margin_pp"]:
+    large_enough = births_per_year is None or births_per_year >= TYPOLOGY["small_county_births"]
+    if large_enough and pct_change < national_pct_change - TYPOLOGY["fast_decline_margin_pp"]:
         return "Faster decline"
     wage_part = "Higher wage" if wage_index >= wage_median else "Lower wage"
     fertility_part = "higher fertility" if level >= level_median else "lower fertility"
@@ -94,6 +98,7 @@ def classify_all(metrics: pd.DataFrame, start: Window = Window(2020, 2022),
     national_change = (national_pooled_rate(metrics, end, rate) - national_start) / national_start * 100
 
     wages = metrics[metrics["year"] == end.last].set_index("county_id")["wage_index"]
+    births_per_year = metrics[metrics["year"].isin(end.years)].groupby("county_id")["births"].mean()
     level_median, wage_median = end_rate.median(), wages.median()
 
     rows = []
@@ -101,7 +106,7 @@ def classify_all(metrics: pd.DataFrame, start: Window = Window(2020, 2022),
         before, after = start_rate.get(county_id, math.nan), end_rate[county_id]
         pct = (after - before) / before * 100 if before and not math.isnan(before) else math.nan
         county_type = classify_county(after, level_median, wages.get(county_id, math.nan), wage_median,
-                                      pct, national_change)
+                                      pct, national_change, births_per_year.get(county_id))
         rows.append({"county_id": county_id, "period": f"{start.label} vs {end.label}", "type": county_type})
     return pd.DataFrame(rows, columns=["county_id", "period", "type"])
 
