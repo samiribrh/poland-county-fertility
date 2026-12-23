@@ -774,7 +774,7 @@ with tabs[3]:
         trend_fig.add_vline(x=assoc_year, line_color=plots.INK_2, line_width=1, annotation_text=str(assoc_year),
                             annotation_position="top")
         trend_fig.update_layout(height=320, yaxis_title="Correlation with SFR", font={"size": 14},
-                                margin={"l": 10, "r": 10, "t": 10, "b": 10}, legend_title_text="",
+                                margin={"l": 10, "r": 10, "t": 30, "b": 10}, legend_title_text="",
                                 legend={"orientation": "h", "y": -0.2})
         trend_fig.update_xaxes(tickformat="d", dtick=3, range=[years[0] - 0.5, LAST + 0.5])
         st.plotly_chart(trend_fig, width="stretch")
