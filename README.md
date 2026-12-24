@@ -49,18 +49,16 @@ Data © GUS (Statistics Poland), Bank Danych Lokalnych, reused with attribution.
 | Nursery + children's-club places per 1000 children under 3 (shown per 100) | 745255 (2014–2021) + 1649860 (2022–2025), **stitched** | county | 2014–2025 |
 | Official total fertility rate (validation; national value for comparison) | 59049 | 73 subregions + Poland | 2002–2025 |
 
-The submission zip contains no data files. The pipeline downloads everything; the dashboard downloads the published database (see §3).
+The submission zip contains no data: the pipeline downloads everything (see §3).
 
 ## 3. How to run it
 
-**Recommended order for running:** install → (optional) API key → `scripts/run_pipeline.py` → `notebooks/eda.ipynb` → `streamlit run app.py`.
+**Requires Python 3.12 or newer.** Order: install → (optional) API key → pipeline → notebook → dashboard.
 
-Linux / macOS:
 ```bash
-python3 -m venv .venv
-source .venv/bin/activate
+python3 -m venv .venv && source .venv/bin/activate     # Windows: py -m venv .venv  then  .venv\Scripts\activate
 pip install -r requirements.txt
-cp .env.example .env                      # optional: put your BDL API key in it (higher request limit)
+cp .env.example .env                      # optional: your free BDL API key (higher request limit)
 python scripts/run_pipeline.py            # API → clean → harmonise → metrics → SQLite → figures/ (~3 min first time)
 jupyter nbconvert --to notebook --execute --inplace notebooks/eda.ipynb   # or open it in Jupyter / VS Code
 streamlit run app.py                      # http://localhost:8501
@@ -68,76 +66,48 @@ pytest -q                                 # tests, no network needed
 ruff check .                              # optional code check (pip install ruff); settings in pyproject.toml
 ```
 
-Windows (PowerShell or cmd):
-```bat
-py -m venv .venv
-.venv\Scripts\activate
-pip install -r requirements.txt
-copy .env.example .env
-python scripts\run_pipeline.py
-jupyter nbconvert --to notebook --execute --inplace notebooks\eda.ipynb
-streamlit run app.py
-pytest -q
-```
+- **Without running the pipeline:** the dashboard and the notebook work on their own. If `data/project.db` is missing they download the published database (14.6 MB) from this project's GitHub repository, so the first run needs an internet connection.
+- **API limits:** BDL also answers without a key, but with a lower limit. If it refuses requests (HTTP 429), wait a minute and rerun, or add a free key (https://api.stat.gov.pl/Home/BdlApi) to `.env`. Every response is cached in `data/raw/`, so a rerun repeats no request.
 
-- **API key:** BDL also answers without a key, but with a lower request limit. A free key (https://api.stat.gov.pl/Home/BdlApi) avoids hitting the limit on the first full download. Every response is cached in `data/raw/`, so a rerun makes no new requests.
-- **Without running the pipeline:** `streamlit run app.py` and the notebook work on their own: if `data/project.db` is missing, they download the published database (14.6 MB) from this project's GitHub repository and the county borders from jusuff/PolandGeoJson, so they need an internet connection on the first run.
-- **If the BDL API refuses requests** (HTTP 429, too many requests): wait a minute and rerun, or add a free API key to `.env`; downloads already made are cached in `data/raw/` and not repeated.
-
-**Recommended order for reading the code**, following the data:
-1. `src/config.py`: every decision (years, variable IDs, flag policy, thresholds)
-2. `src/bdl_client.py` → `src/extract.py`: download
-3. `src/transform.py`: JSON → typed table, quality flags
-4. `src/harmonise.py`: county hierarchy, territorial changes
-5. `src/standardise.py` → `src/metrics.py`: GFR, age-standardised fertility, decomposition
-6. `src/areas.py` → `src/logic.py`: area types, census effect, county types, quality grade, anomalies
-7. `sql/schema.sql` + `src/db.py` + `sql/queries/*.sql`: the database
-8. `src/plots.py`, `src/geo.py`: charts and map
-9. `scripts/run_pipeline.py`: everything together
-10. `notebooks/eda.ipynb`, then `app.py`
+**Reading the code**, following the data: `src/config.py` (all decisions) → `bdl_client.py`, `extract.py` (download) → `transform.py` (types, flags) → `harmonise.py` (territorial changes) → `standardise.py`, `metrics.py` (fertility measures) → `areas.py`, `logic.py` (area types, business rules) → `sql/` and `db.py` (database) → `plots.py`, `geo.py` (figures, map) → `scripts/run_pipeline.py` → `notebooks/eda.ipynb` → `app.py` and `dashboard/`.
 
 ## 4. Files
 
-`scripts/` holds the programs you run (entry points); `src/` holds the source modules they use: wrangling, custom logic and SQL setup. Together they correspond to the brief's "Scripts/ or source files".
+`scripts/` holds the programs you run; `src/` the analysis modules they use; `dashboard/` the Streamlit app.
 
 | File | What it does |
 |---|---|
-| `app.py` | **Streamlit dashboard.** The sidebar chooses counties (voivodeship, area type; city/land follows from the area type); a year or measure is chosen inside the tab that uses it. 7 tabs: Overview (key findings for Poland, county map with level or change 2020–22 → 2023–25, highest/lowest counties), Trends, Why births fell, What goes with fertility, County profile, Data quality, About & definitions |
-| `scripts/run_pipeline.py` | One command that rebuilds everything, step by step, with logging; the **load into SQLite** is its step "SQLite" (`create_schema` + `load_tables`) |
-| `scripts/00_find_variables.py` | Helper used to search the BDL catalogue and pin variable IDs |
-| `scripts/make_zip.py` | Builds the Moodle zip (code only; refuses data files) |
-| `src/config.py` | All decisions in one place: years, variable IDs, flag policy, thresholds, regional capitals, policy dates, URLs |
-| `src/bdl_client.py` | BDL API client class: API key header, paging, retries with back-off, disk cache. Errors form a small class hierarchy (`BDLError` → `QuotaExceeded`, `RequestFailed`) |
-| `src/extract.py` | Downloads every variable (years in chunks), the unit lists and the births by age of mother; stitches split series |
-| `src/transform.py` | JSON → tidy table with types; **quality-flag policy** (keep / missing-with-reason / mark); missing-data report; data availability summary |
-| `src/harmonise.py` | Unit hierarchy (county → subregion → voivodeship); **detection and merging of territorial changes** |
-| `src/standardise.py` | National age-specific fertility rates, expected births, **SFR**, age-standardised TFR; **births decomposition** (women / age structure / fertility) |
-| `src/metrics.py` | One row per county and year (GFR, crude birth rate, SFR, explanatory variables); partial correlations (`partial_corr`, `association_table`) |
-| `src/areas.py` | Neighbouring counties from the borders file; **area types** (metro core / suburban ring / other city / periphery); **2020 census-rebasing effect** |
-| `src/logic.py` | **Business rules:** `Window` (a dataclass for pooled year windows), county types, a two-window Poisson test of unusual changes (`change_z`), data-quality grade, anomaly and border-change detection |
-| `src/db.py` | SQLite: schema, loading, validated download, named queries, shared views |
-| `src/plots.py` | The 10 Seaborn/Matplotlib figures, each with its message in the title |
-| `src/geo.py` | County borders and the two-layer map |
-| `sql/schema.sql` | 11 tables with primary/foreign keys and CHECK constraints |
-| `sql/queries/*.sql` | 9 named analytical queries (JOINs, CTEs, window functions, aggregations) |
-| `notebooks/eda.ipynb` | EDA narrative, §1–§15: raw → clean, data quality, harmonisation, measuring fertility (GFR vs age-standardised), distribution, where (voivodeships, counties, map, city vs land), metropolitan concentration, births decomposition, trends, what goes with fertility (partial correlations, test on change), unusual declines and census rebasing, consistency check, anomalies, findings, limitations |
-| `tests/` | pytest suite (no network): flags, API client, harmonisation, standardisation, metrics, areas, rules, SQL, plots, app, zip |
-| `requirements.txt` | Python packages (pandas, numpy, matplotlib, seaborn, streamlit, plotly, requests, …) |
-| `pyproject.toml` | Project metadata and settings for the tests (pytest) and the code check (ruff) |
-| `.env.example` | Template for the optional BDL API key (`BDL_API_KEY=`) |
+| `app.py` | **Streamlit entry point:** page setup, the two sidebar filters (voivodeship, area type) and the seven tabs |
+| `dashboard/data.py`, `context.py` | Loading and caching the database; `Context`: the values every tab shares (years, comparison windows, selection, Poland-wide facts), computed once per rerun |
+| `dashboard/tabs/*.py` | One module per tab, each with `render(ctx)`: overview (findings, map, rankings), trends, births (why births fell), associations, profile, quality, about |
+| `dashboard/helpers.py`, `settings.py` | Pooled rates, labels, rendering helpers; thresholds and definitions |
+| `scripts/run_pipeline.py` | One command that rebuilds everything step by step with logging; its step "SQLite" loads the database |
+| `scripts/make_zip.py`, `00_find_variables.py` | Builds the Moodle zip (code only); searches the BDL catalogue for variable IDs |
+| `src/config.py` | Years, variable IDs, flag policy, thresholds, regional capitals, policy dates, URLs |
+| `src/bdl_client.py`, `extract.py` | API client (key header, paging, retries, disk cache, `BDLError` classes); downloads, incl. a series stitched from two GUS ids |
+| `src/transform.py` | JSON → typed table; **quality-flag policy**; missing-data report; availability summary |
+| `src/harmonise.py` | County hierarchy; **detection and merging of territorial changes** |
+| `src/standardise.py` | National age-specific rates, expected births, **SFR**; **births decomposition** |
+| `src/metrics.py` | County-year panel (GFR, SFR, explanatory variables); partial correlations |
+| `src/areas.py` | Neighbouring counties, **area types**, **census-rebasing effect** |
+| `src/logic.py` | **Business rules:** county types, data-quality grade, two-window Poisson test (`change_z`), anomaly and border-change detection, `Window` dataclass |
+| `src/db.py`, `sql/` | SQLite schema (11 tables), loading, validated download, 9 named queries |
+| `src/plots.py`, `src/geo.py` | The 10 Seaborn/Matplotlib figures; county borders and the interactive map |
+| `notebooks/eda.ipynb` | The analysis, §1–§15 (raw data → findings and limitations) |
+| `tests/` | pytest suite, no network: every module, the SQL, the figures, the app and the zip |
+| `requirements.txt`, `pyproject.toml`, `.env.example` | Packages; project, pytest and ruff settings; template for the optional API key |
 
 ## 5. Requirement → code map
 
 | Course requirement | Where |
 |---|---|
-| Real-world dataset + research problem | GUS BDL open portal (§2); question in §1 and the notebook introduction |
-| **Data wrangling (pandas/NumPy)**, missing values, types | - **Shown step by step:** notebook §1 (raw → clean) <br>- **Types:** `src/transform.py` (`flatten`: integer years, float values, string IDs with leading zeros) <br>- **Missing values:** `apply_flag_policy` maps 18 GUS flags → keep / NaN-with-reason; `missing_report` <br>- **Territorial changes:** `src/harmonise.py` (`detect_splits`, `harmonise`: counts summed, a total with a missing part stays missing; rates combined with a population-weighted `np.average`) <br>- **Two GUS series joined:** `src/extract.py::extract_stitched` <br>- **NumPy:** `src/standardise.py` (`expected_births`: `np.sum` over women × rates as NumPy arrays), `np.polyfit` and `np.histogram_bin_edges` in `src/plots.py`, partial correlations by least squares (`np.linalg.lstsq` in `src/metrics.py::partial_corr`, used in notebook §10) |
-| **EDA** | `notebooks/eda.ipynb` §1–§13 (then §14 findings, §15 limitations): availability and gaps, distributions and coefficient of variation (with a small-number noise check), voivodeships and counties, area types, decomposition, trends, correlations, partial correlations and a test on change, Poisson test of unusual declines, consistency check |
-| **Custom logic**: modular functions, if/else, loops, business rules | - `src/logic.py` (`classify_county`: ordered if/elif rules; `grade_data_quality`: nested loops; `detect_anomalies`; `Window` dataclass) <br>- `src/transform.py::apply_flag_policy` (if/elif chain) <br>- `src/harmonise.py::detect_splits` / `_find_partner` <br>- `src/areas.py` (`adjacency`, `area_types`) <br>- `src/standardise.py::age_group` |
-| **SQL**: load into SQLite, multi-table JOINs, aggregations | - **Load:** `sql/schema.sql` (11 tables, FKs) loaded by `scripts/run_pipeline.py`, step "SQLite" (`src/db.py::create_schema`, `load_tables`) <br>- **Queries in `sql/queries/`:** `top_bottom_counties` (3-table JOIN, `ROW_NUMBER`, `UNION ALL`), `voiv_rates_by_year` and `city_vs_land_trend` (JOIN + `GROUP BY` + `HAVING` with a correlated subquery: complete years only; pooled SFR), `area_type_trend`, `change_ranked` (pooled 3-year windows with CTEs + `CASE`, `RANK() OVER (PARTITION BY …)`), `wage_quintiles` (`NTILE`; pooled SFR per wage fifth), `missing_data_report` (3-table JOIN), `typology_by_area` (3-table JOIN), `tfr_validation` (CTE + JOIN) <br>- **National view:** `src/db.py::NATIONAL_SQL` computes the TFR with a scalar subquery on `national_asfr` |
-| **5–10 Seaborn/Matplotlib plots** (distributions, categorical, trends) | `src/plots.py`, 10 figures (saved to `figures/` by the pipeline, shown in the notebook), each stating its message in the title: <br>1. distribution of county SFR, 2020 vs 2025, and its coefficient of variation every year (histogram + KDE, line) <br>2. SFR by voivodeship (box plot of counties + the voivodeship as a whole, extremes named) <br>3. area types: share of Poland's births and SFR over time (trend) <br>4. national births and TFR (trend, with census and policy markers) <br>5. voivodeship SFR relative to Poland (small multiples) <br>6. new dwellings vs SFR by area type (scatter + fit) <br>7. associations with SFR, raw vs controlled (dot plot) <br>8. consistency check with the official TFR (scatter + rank agreement over time) <br>9. why births changed (stacked bars in percentage points) <br>10. county map of SFR |
-| **Streamlit dashboard**: user filters, dynamic charts | `app.py`: 2 sidebar filters (which counties: voivodeship, area type) plus per-tab selectors (map view and year, decomposition period, year and variable for associations, county); every chart, table and headline is computed from the data it shows, and national figures are labelled as such; interactive county map with voivodeship borders |
-| Deployment on Streamlit Community Cloud | https://poland-county-fertility.streamlit.app/ |
+| Real dataset + research problem | GUS BDL (§2); question in §1 and the notebook introduction |
+| **Data wrangling** (pandas/NumPy), missing values, types | Notebook §1–§3; `transform.py` (`flatten`: types; `apply_flag_policy`: 18 flags → keep / NaN with a reason); `harmonise.py` (merging territorial changes); `extract.py::extract_stitched`; NumPy in `standardise.py`, `metrics.py::partial_corr` (`np.linalg.lstsq`), `plots.py` |
+| **EDA** | `notebooks/eda.ipynb` §1–§13: availability, distributions and spread, voivodeships, counties, map, area types, decomposition, trends, associations, tests of change, consistency check, anomalies |
+| **Custom logic**: modular functions, if/else, loops, business rules | `logic.py` (`classify_county`: ordered if/elif rules; `grade_data_quality`: nested loops; `detect_anomalies`; `relative_jumps`); `transform.py::apply_flag_policy`; `harmonise.py::detect_splits`; `areas.py` |
+| **SQL**: SQLite, multi-table JOINs, aggregations | `sql/schema.sql` loaded by `run_pipeline.py`; 9 queries in `sql/queries/` with 3-table JOINs, `GROUP BY` + `HAVING` with correlated subqueries, CTEs, `ROW_NUMBER` / `RANK` / `NTILE`, `UNION ALL` |
+| **5–10 Seaborn/Matplotlib plots** | `plots.py`, 10 figures: distribution (histogram + KDE), voivodeships (box plot), area types and national trend (lines), voivodeships over time (small multiples), housing vs fertility (scatter), associations (dot plot), consistency check, births decomposition (stacked bars), county map |
+| **Streamlit dashboard** with filters, deployed | `app.py` + `dashboard/`: 2 sidebar filters plus per-tab controls; every headline computed from the data shown; https://poland-county-fertility.streamlit.app/ |
 
 ## 6. Database schema
 
@@ -153,41 +123,25 @@ erDiagram
     counties ||--o{ county_typology : classified
 ```
 
-| Table | Key | Content |
-|---|---|---|
-| `voivodeships` | voiv_id | 16 voivodeships |
-| `counties` | county_id → voivodeships | 379 analysis units: name, city/land, subregion, TERYT, **area type**, **census effect** |
-| `unit_map` | original_unit_id → counties | every unit as GUS publishes it → its analysis unit, reason, change year |
-| `variables`, `flags` | ids | meaning of each variable and quality flag (with the policy applied) |
-| `observations` | (original_unit_id, variable_id, year) → unit_map, variables, flags | every value per original GUS unit with its flag (after the flag policy: `NULL` where confidential) |
-| `county_metrics` | (county_id, year) → counties | the cleaned, harmonised panel: births, women, GFR, SFR, age-standardised TFR, explanatory variables |
-| `county_women_age` | (county_id, year, age_group) → counties | women by 5-year age group (long format) |
-| `county_typology` | (county_id, period) → counties | county type and data-quality grade |
-| `national_asfr` | (year, age_group) | national age-specific fertility rates |
-| `official_tfr` | (subregion_id, year) | GUS total fertility rate for the 73 subregions (joined to `counties.subregion_id`; no foreign key, subregions have no own table) and for Poland (`subregion_id = 'PL'`) |
-
-The stitched nursery series is stored under its current id (1649860).
+| Table | Content |
+|---|---|
+| `voivodeships`, `counties` | 16 voivodeships; 379 analysis counties with type, subregion, TERYT code, **area type** and **census effect** |
+| `unit_map` | every unit as GUS publishes it → its analysis county, with the reason and year of any change |
+| `variables`, `flags`, `observations` | every raw value per original unit with its quality flag (`NULL` where confidential) |
+| `county_metrics` | the cleaned, harmonised panel: births, women, GFR, SFR, age-standardised TFR, explanatory variables |
+| `county_women_age`, `national_asfr` | women by 5-year age group; national age-specific birth rates |
+| `county_typology` | county type and data-quality grade |
+| `official_tfr` | GUS total fertility rate for the 73 subregions and Poland |
 
 ## 7. Key data decisions
 
-- **Quality flags** (`config.FLAG_POLICY`):
-  - Confidential, not-yet-published, "no information due to territorial change" and powiat+city aggregate values become `NaN` with a reason, never 0.
-  - Preliminary and method-break values are kept and marked.
-  - An unknown flag is treated as missing and logged.
-- **Territorial harmonisation:** Wałbrzych was a city county until 2002, part of Powiat wałbrzyski in 2003–2012, and a city county again from 2013. Both city units are merged into the land county for all years, so this change causes no fake ×3 / −⅔ trend break. Municipality transfers are flagged; see Limitations.
-- **Rates of groups are never averages of rates:** voivodeship, national, area-type and subregion GFR = total births / total women; SFR = total births / total expected births.
-- **Complete years only:** voivodeship, area-type and national totals use only years in which every county has data (`HAVING COUNT(*) = number of counties`).
-- **Age standardisation** (indirect): national age-specific rates from GUS births by single age of mother. A consistency check against the official TFR of the 73 subregions (same GUS data, so not independent validation) gives a Spearman ρ of **0.96–0.995** in every year for SFR; the crude GFR drops in one step at the 2020 census rebasing (0.97 → 0.78, lowest 0.75). Our national TFR uses end-of-year numbers of women and differs from the official value by −0.01 to +0.03 (2025: 1.082 vs 1.068); the dashboard and findings quote the official value.
-- **Census rebasing:** in 2020 GUS re-based population on the 2021 census. This changed women 15–49 by **−9.1% to +13.5%** beyond trend in single counties (big cities up, emigration areas down). Area-type and city/land comparisons of change, the area decomposition and the county types therefore use **2020 onward**, on one population base.
-- **County types** (`src/logic.py`):
-  - *Faster decline* when the county's pooled SFR (fertility relative to Poland) fell by more than 10%, counted only for counties with at least 300 births a year: in smaller ones a 10% fall is within chance variation (14% of them cross it, against 1% of larger counties).
-  - Otherwise wage above/below the **median county** × SFR above/below the median county. With the national wage index of 100, only 28 of 379 counties would count as above average (2025).
-  - The wage index is workplace-based.
-- **Area types** (`src/areas.py`):
-  - The metro cores are the city counties of the 18 regional capitals plus Gdynia and Sopot (Tricity).
-  - A suburban ring county is a land county sharing a border with one of them, found from shared boundary points in the borders file.
-  - In the Silesian conurbation Katowice's neighbours are mostly city counties, so they count as *Other city*.
-- **Duplicated names:** 10 county names exist twice (e.g. Powiat bielski in Podlaskie and Śląskie), so counties are identified as "name (voivodeship)".
+- **Missing values:** confidential and not-yet-published values become `NaN` with a reason, never 0; preliminary values are kept and marked; an unknown flag counts as missing and is logged.
+- **Territorial change:** Wałbrzych left Powiat wałbrzyski in 2013 (and joined it in 2003); both are merged for all years, so the change causes no fake break.
+- **Group rates are never averages of rates:** SFR of a group = its births ÷ its expected births; totals use only years in which every county has data.
+- **Age standardisation** (indirect, national rates from births by single age of mother). It ranks the 73 subregions like the official TFR (Spearman ρ 0.96–0.995 every year); the crude GFR drops to 0.75 after the 2020 census.
+- **Census rebasing:** in 2020 GUS re-based population on the 2021 census (−9.1% to +13.5% in single counties), so changes are compared from 2020 on.
+- **Area types:** metro cores = city counties of the 18 regional capitals plus Gdynia and Sopot; suburban rings = land counties bordering them (from shared borders in the map file).
+- **County names** repeat across voivodeships (10 pairs), so counties are labelled "name (voivodeship)".
 
 ## 8. Key findings
 
